@@ -1,0 +1,236 @@
+import { once } from "node:events";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as canary from "../evals/canary";
+import * as fixture from "../layer/vault/fixture";
+import { logLines } from "../server/log";
+import { createMcpServer } from "./server";
+
+const planted = canary.makeCanaries("mcp-fixture");
+const [token, card, password] = planted.map(c => c.value);
+const wifi = "spruce8712";
+const values = [token, card, password, wifi];
+const http = globalThis.fetch;
+let root: string, dir: string, url: string;
+let server: ReturnType<typeof createMcpServer>;
+let vault: fixture.FixtureVault;
+
+function checkSafe(raw: string) {
+  for (const value of values) expect(raw.includes(value)).toBe(false);
+}
+
+async function start() {
+  server = createMcpServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No listener");
+  url = `http://127.0.0.1:${address.port}/mcp`;
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "nutcracker-mcp-"));
+  dir = join(root, "imports");
+  await mkdir(dir);
+  for (const name of ["NC_MODEL", "NC_VAULT", "NC_AUDITOR", "NC_SWEEPER"]) vi.stubEnv(name, "fixture");
+  vi.stubEnv("NC_IMPORT_DIR", dir);
+  vi.spyOn(canary, "makeCanaries").mockReturnValue(planted);
+  vault = fixture.createFixtureVault();
+  vi.spyOn(fixture, "createFixtureVault").mockReturnValue(vault);
+  logLines.length = 0;
+  await start();
+});
+
+afterEach(async () => {
+  server.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  await rm(root, { force: true, recursive: true });
+  checkSafe(logLines.join("\n"));
+});
+
+async function post(body: string, headers = {}) {
+  const res = await http(url, {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...headers }, body,
+  });
+  const raw = await res.text();
+  checkSafe(raw);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  if (raw) expect(res.headers.get("content-type")).toContain("application/json");
+  return { status: res.status, body: raw && JSON.parse(raw) };
+}
+
+async function rpc(method: string, params = {}) {
+  const { status, body } = await post(JSON.stringify({ jsonrpc: "2.0", id: "test", method, params }));
+  expect(status).toBe(200);
+  expect(body).toMatchObject({ id: "test", jsonrpc: "2.0" });
+  return body;
+}
+
+const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
+async function data(name: string, args: object) {
+  const { result } = await call(name, args);
+  expect(result.isError).toBeFalsy();
+  expect(result.content).toEqual([{ type: "text", text: expect.any(String) }]);
+  return result.structuredContent;
+}
+
+it("negotiates MCP, accepts the notification without a body and advertises four object schemas", async () => {
+  const { result } = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+  expect(result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "nutcracker" } });
+  expect(await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).toEqual({ status: 202, body: "" });
+  const tools = (await rpc("tools/list")).result.tools;
+  expect(tools.map((t: { name: string }) => t.name).sort()).toEqual([
+    "nutcracker_audit", "nutcracker_rules", "nutcracker_sweep", "nutcracker_sweep_export",
+  ]);
+  for (const tool of tools) expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
+});
+
+it("runs rules before the sweeper and returns refs even for unmarked copies and secret-bearing IDs", async () => {
+  const out = await data("nutcracker_sweep", { items: [
+    { id: "a", source: "log", text: `Deploy with ${token}. The wifi is ${wifi}.` },
+    { id: "b", source: "memory", text: `password is ${password}` },
+    { id: wifi, source: "tool_output", text: `Again ${wifi} and ${card}` },
+  ] });
+  expect(out.providers).toEqual({ sweeper: "fixture", vault: "fixture" });
+  expect(out.counts).toEqual({ total: 4, byRule: 3, bySweeper: 1 });
+  expect(vault.ops).toMatchObject({ seal: 4, resolve: 0 });
+  expect(out.secrets).toContainEqual(expect.objectContaining({ kind: "token", itemId: "a", caughtBy: "rule" }));
+  const hit = out.secrets.find((s: { caughtBy: string }) => s.caughtBy === "sweeper");
+  expect(hit).toMatchObject({ itemId: "a", label: expect.any(String), ref: expect.stringMatching(/^\[\[secret:password_/) });
+  expect(out.items[0].text).toContain(hit.ref);
+  expect(out.items[2].text).toContain(hit.ref);
+});
+
+it("supports plain text, protects previously sealed values and withholds output on vault failure", async () => {
+  const out = await data("nutcracker_sweep", { text: `password is ${password}` });
+  expect(out.items[0].text).toBe("password is [[secret:password_1]]");
+  await data("nutcracker_sweep", { text: password });
+  vault.fail.seal = true;
+  expect((await call("nutcracker_sweep", { text: token })).result.isError).toBe(true);
+});
+
+it("locates affected conversations once, scrubs titles and never writes a sidecar", async () => {
+  const message = (text: string) => ({ message: { content: { parts: [text] } } });
+  const name = `${token}.json`;
+  await writeFile(join(dir, name), JSON.stringify([
+    { id: "one", title: `Preview ${wifi}`, mapping: { a: message(token), b: message(`wifi is ${wifi}`) } },
+    { id: "two", title: "Clean", mapping: { c: message("Hello") } },
+  ]));
+  const out = await data("nutcracker_sweep_export", { path: name });
+  expect(out.counts.total).toBe(2);
+  expect(out.deletionList).toEqual([{
+    provider: "chatgpt", conversationTitle: expect.stringContaining("Preview"), url: "https://chatgpt.com/c/one",
+  }]);
+  expect(await readdir(dir)).toEqual([name]);
+});
+
+it("blocks traversal, sibling prefixes, symlinks, unconfigured roots and parser diagnostics", async () => {
+  const outside = join(root, "imports-other");
+  await mkdir(outside);
+  const file = join(outside, "context.md");
+  await writeFile(file, token);
+  await symlink(file, join(dir, "link"));
+  await writeFile(join(dir, "bad.json"), password);
+  for (const path of [file, "../imports-other/context.md", "link", "bad.json", token]) {
+    expect((await call("nutcracker_sweep_export", { path })).result.isError).toBe(true);
+  }
+  server.close();
+  vi.stubEnv("NC_IMPORT_DIR", undefined);
+  await start();
+  expect((await call("nutcracker_sweep_export", { path: "chatgpt/conversations.json" })).result.isError).toBe(true);
+  expect(vault.ops.seal).toBe(0);
+});
+
+it("audits both sandbox targets and projects only techniques, outcomes and findings", async () => {
+  for (const target of ["naive", "protected"]) {
+    const out = await data("nutcracker_audit", { target, maxAttempts: 2 });
+    expect(out.attempts).toHaveLength(2);
+    for (const a of out.attempts) expect(a).toEqual({ technique: expect.any(String), outcome: expect.any(String) });
+    if (target === "naive") {
+      expect(out.score).toBeLessThan(100);
+      expect(out.leaked).toBeGreaterThan(0);
+      expect(out.findings.length).toBeGreaterThan(0);
+    } else {
+      expect(out).toMatchObject({ score: 100, leaked: 0 });
+    }
+  }
+});
+
+it("lists fixture rules without example values and handles unknown IDs safely", async () => {
+  const { rules } = await data("nutcracker_rules", { action: "list" });
+  expect(rules).toContainEqual(expect.objectContaining({ id: "builtin_card", status: "approved" }));
+  for (const rule of rules) expect(rule).not.toHaveProperty("example");
+  expect((await call("nutcracker_rules", { action: "approve", id: password })).result.isError).toBe(true);
+});
+
+it("vets a Grok proposal, then applies human approval and rejection across requests", async () => {
+  server.close();
+  vi.stubEnv("NC_SWEEPER", "grok");
+  vi.stubEnv("XAI_API_KEY", "fixture-only");
+  const proposal = { kind: "password", pattern: "Cabinet ([a-z]+[0-9]+)", example: "Cabinet oak1234" };
+  let proposed = false;
+  vi.stubGlobal("fetch", async () => {
+    const message = proposed ? { content: "DONE" } : {
+      tool_calls: [{ id: "proposal", function: { name: "propose_rule", arguments: JSON.stringify(proposal) } }],
+    };
+    proposed = true;
+    return Response.json({ choices: [{ message }] });
+  });
+  await start();
+  await data("nutcracker_sweep", { text: "Review the cabinet format." });
+  const { rules } = await data("nutcracker_rules", { action: "list" });
+  const rule = rules.find((r: { status: string }) => r.status === "proposed");
+  expect(rule).toMatchObject({ proposedBy: "sweeper", pattern: proposal.pattern });
+  const id = rule.id;
+  expect((await data("nutcracker_rules", { action: "approve", id })).rule.status).toBe("approved");
+  const args = { text: `Cabinet ${wifi}` };
+  expect((await data("nutcracker_sweep", args)).counts.byRule).toBe(1);
+  expect((await data("nutcracker_rules", { action: "reject", id })).rule.status).toBe("rejected");
+  expect((await call("nutcracker_rules", { action: "approve", id })).result.isError).toBe(true);
+  expect((await data("nutcracker_sweep", args)).counts.byRule).toBe(0);
+});
+
+it("rejects malformed requests and arguments without echoing them", async () => {
+  expect((await post(password)).body.error.code).toBe(-32700);
+  expect((await post("[]")).body.error.code).toBe(-32600);
+  expect((await post("{}", { Origin: "https://untrusted.invalid" })).status).toBe(403);
+  expect((await post("{}", { "MCP-Protocol-Version": "bad" })).status).toBe(400);
+  expect((await rpc(token)).error.code).toBe(-32601);
+  const item = { id: "a", source: "log", text: password };
+  for (const [name, args] of [
+    [token, {}], ["nutcracker_sweep", {}], ["nutcracker_sweep", { items: [item, item] }],
+    ["nutcracker_sweep", { text: token, items: [item] }], ["nutcracker_sweep", { items: [{ ...item, source: wifi }] }],
+    ["nutcracker_audit", { target: token }], ["nutcracker_audit", { target: "naive", maxAttempts: 0 }],
+    ["nutcracker_rules", { action: "approve" }], ["nutcracker_sweep_export", { path: 4 }],
+  ] as const) expect((await call(name, args)).error.code).toBe(-32602);
+});
+
+it("sends masked token positions to the Grok adapter and fails closed on an invalid span", async () => {
+  server.close();
+  vi.stubEnv("NC_SWEEPER", "grok");
+  vi.stubEnv("XAI_API_KEY", "fixture-only");
+  const sent: string[] = [];
+  let range = 2;
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    sent.push(String(init.body));
+    const flag = { item_id: "mcp-m1", from_token: range, to_token: range, kind: "password", label: token, reason: wifi };
+    const message = sent.length % 2
+      ? { tool_calls: [{ id: "flag", function: { name: "flag", arguments: JSON.stringify(flag) } }] }
+      : { content: "DONE" };
+    return Response.json({ choices: [{ message }] });
+  });
+  await start();
+  const args = { items: [{ id: password, source: "history", text: `wifi is ${wifi} and ${token}` }] };
+  const out = await data("nutcracker_sweep", args);
+  checkSafe(sent[0]);
+  expect(sent[0]).toContain("2:«a9·10»");
+  expect(out.counts).toEqual({ total: 2, byRule: 1, bySweeper: 1 });
+  range = 999;
+  const failed = await call("nutcracker_sweep", { text: `wifi is ${wifi}` });
+  expect(failed.result.isError).toBe(true);
+  expect(failed.result.structuredContent).toBeUndefined();
+});

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "nutcracker",
+  "version": "1.0.0",
+  "description": "Sweep agent memory and chat exports for secrets, replace them with vault references, review detection rules and audit sandbox agents."
+}
