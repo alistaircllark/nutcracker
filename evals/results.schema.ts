@@ -22,6 +22,8 @@ export type EvalResults = {
     falsePositives: { n_clean: number; fp: number; rate: number }
     leftAfter: number
   }
+  /** Grok planner calls refused by xAI's safety filter that fell back to the fixed order / template note. */
+  plannerFallbacks?: { order: number; note: number }
   audits: {
     target: string
     runs: number

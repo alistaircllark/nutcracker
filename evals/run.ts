@@ -1,4 +1,5 @@
 import { runAudits } from "./audits.ts"
+import { plannerFallbacks } from "../auditor/audit.ts"
 import { evalProviders } from "./target.ts"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
@@ -32,6 +33,7 @@ const results: EvalResults = {
   providers: { sweeper, auditor, ...evalProviders() },
   coverage: { set: "memory-set", ...metrics },
   audits,
+  plannerFallbacks,
 }
 writeFileSync(new URL("./results.json", import.meta.url), JSON.stringify(results, null, 2) + "\n")
 console.log(JSON.stringify({ ...metrics, audits, proposedRules, misses: misses.filter(m => m.labels.length) }, null, 2))
