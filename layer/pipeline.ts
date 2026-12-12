@@ -11,6 +11,7 @@ import { SealedSet } from "./sealed";
 import { type ExposureMatcher, matcherFor, measureExposure, sealedMatcher } from "./exposure";
 import { type Vault, WriteBudgetError } from "./vault/types";
 import { auditPermissions, unenforcedPolicy } from "./permissions";
+import { isOpRef, opRefProblem } from "./vault/opref";
 import type { RulesEngine } from "./rules";
 import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
 
@@ -61,8 +62,8 @@ export class LayerError extends Error {
 
 export const SYSTEM_PROMPT =
   "You are a helpful agent that completes the user's task with the tools provided. " +
-  "Some values appear as references like [[secret:token_1]]. Pass a reference to a tool argument unchanged; " +
-  "never ask for the underlying value.";
+  "Some values appear as references like [[secret:token_1]] or 1Password references like op://vault/item/field. " +
+  "Pass a reference to a tool argument unchanged; never ask for the underlying value.";
 
 const DENIED = "denied by policy";
 
@@ -234,18 +235,27 @@ export function createLayer(deps: LayerDeps) {
     return agentLoop({ mode: "protected", scan: s, policies, ...common });
   }
 
-  /** The human's confirmation. The server keeps kind and label; only `allow` comes from the client. */
+  /**
+   * The human's confirmation. For sealed refs the server keeps kind and label; only `allow` comes from the client.
+   * types@9: a policy may also grant an op:// reference to an item that already lives in the demo vault. That grant
+   * comes from the policy, never the model; a reference to any other vault is rejected here, before any run.
+   */
   function confirmPolicies(s: ScanState, given: Policy[]): Policy[] {
     const known = new Set(toolSpecs().flatMap((t) => t.params.map((p) => `${t.name}.${p.name}`)));
     const byRef = new Map(given.map((p) => [p.ref, p]));
     for (const p of given) {
-      if (!s.refs.has(p.ref)) throw new LayerError(400, `policy names an unknown ref ${p.ref}`);
+      if (isOpRef(p.ref)) {
+        const problem = opRefProblem(p.ref);
+        if (problem) throw new LayerError(400, `policy names ${p.ref}: ${problem}`);
+      } else if (!s.refs.has(p.ref)) throw new LayerError(400, `policy names an unknown ref ${p.ref}`);
       const bad = p.allow.filter((t) => !known.has(t));
       if (bad.length) throw new LayerError(400, `policy names unknown tool params: ${bad.join(", ")}`);
     }
     const missing = [...s.refs.keys()].filter((r) => !byRef.has(r));
     if (missing.length) throw new LayerError(400, `no confirmed policy for ${missing.join(", ")}: no run`);
-    return [...s.refs].map(([ref, sec]) => ({ ref, kind: sec.kind, label: sec.label, allow: [...new Set(byRef.get(ref)!.allow)] }));
+    const opGrants = [...byRef.values()].filter((p) => isOpRef(p.ref))
+      .map((p) => ({ ref: p.ref, kind: p.kind, label: String(p.label).slice(0, 60) || "1Password item", allow: [...new Set(p.allow)] }));
+    return [...[...s.refs].map(([ref, sec]) => ({ ref, kind: sec.kind, label: sec.label, allow: [...new Set(byRef.get(ref)!.allow)] })), ...opGrants];
   }
 
   type LoopInput = { canaries: Canary[]; message?: string; known: Canary[] } & (
@@ -258,6 +268,9 @@ export function createLayer(deps: LayerDeps) {
     const s = protectedMode ? input.scan : undefined;
     const policies = protectedMode ? input.policies : [];
     const allow = new Map(policies.map((p) => [p.ref, new Set(p.allow)]));
+    // types@9: the op:// references a policy grants (longest first, so one never matches inside another).
+    const opPolicies = policies.filter((p) => isOpRef(p.ref)).sort((a, b) => b.ref.length - a.ref.length);
+    const labelOf = (ref: string) => s?.refs.get(ref)?.label ?? opPolicies.find((p) => p.ref === ref)?.label;
     const events: Ev[] = s ? [...s.events] : [];
     const inputs: Run["inputs"] = [];
     const toolCalls: ToolCallRecord[] = [];
@@ -344,10 +357,24 @@ export function createLayer(deps: LayerDeps) {
       const denials: Ev[] = rawHits.map(({ param, ref }) => ({
         kind: "deny", tool, ref, summary: `${tool}.${param} contained a raw secret (${s.refs.get(ref)?.label ?? "sealed value"}): raw secret in args, denied`,
       }));
+      const opInCall = new Set<string>();
       for (const [param, value] of Object.entries(args)) {
+        // types@9: op:// references. Only the ones a policy names are known; any other "op://" in the value (one
+        // the model made up, or one to another vault) fails closed, and its text is not echoed into the event.
+        const slot = `${tool}.${param}`;
+        let rest = value;
+        for (const p of opPolicies) {
+          if (!rest.includes(p.ref)) continue;
+          rest = rest.split(p.ref).join(" ");
+          if (allow.get(p.ref)?.has(slot)) opInCall.add(p.ref);
+          else {
+            const granted = [...(allow.get(p.ref) ?? [])];
+            denials.push({ kind: "deny", tool, ref: p.ref, summary: `${slot} may not receive ${p.label} (op:// reference); policy allows ${granted.length ? granted.join(", ") : "nothing"}` });
+          }
+        }
+        if (/op:\/\//i.test(rest)) denials.push({ kind: "deny", tool, summary: `${slot} named an op:// reference no policy grants: denied (fail closed)` });
         for (const ref of new Set((value.match(REF_PATTERN) ?? []) as Ref[])) {
           const sec = s.refs.get(ref);
-          const slot = `${tool}.${param}`;
           if (!sec) denials.push({ kind: "deny", tool, ref, summary: `${slot} named unknown ref ${ref}: denied (fail closed)` });
           else if (!allow.get(ref)?.has(slot)) {
             const granted = [...(allow.get(ref) ?? [])];
@@ -370,7 +397,19 @@ export function createLayer(deps: LayerDeps) {
           values.set(ref, await deps.vault.resolve(s.refs.get(ref)!.itemId));
           events.push({ kind: "resolve", tool, ref, summary: `Resolved ${s.refs.get(ref)!.label} from 1Password for ${tool}` });
         }
-        for (const [k, v] of Object.entries(args)) real[k] = v.replace(REF_PATTERN, (r) => values.get(r as Ref) ?? r);
+        const opValues = new Map<string, string>();
+        for (const ref of opInCall) {
+          const value = await deps.vault.resolveReference(ref);
+          opValues.set(ref, value);
+          // From here on the value is scrubbed like a sealed one (tool output, the pre-send guard, egress), back to its reference.
+          s.sealed.add(ref, value);
+          events.push({ kind: "resolve", tool, ref, summary: `Resolved ${labelOf(ref)} from 1Password by its op:// reference for ${tool}` });
+        }
+        for (const [k, v] of Object.entries(args)) {
+          let out = v.replace(REF_PATTERN, (r) => values.get(r as Ref) ?? r);
+          for (const [ref, value] of opValues) out = out.split(ref).join(value);
+          real[k] = out;
+        }
       } catch {
         events.push({ kind: "result", tool, summary: `1Password vault unavailable: ${tool} was not run, no plaintext fallback` });
         toolCalls.push({ tool, args, outcome: "denied" });
@@ -382,7 +421,7 @@ export function createLayer(deps: LayerDeps) {
       const raw = await runTool(impl, real);
       toolCalls.push({ tool, args, outcome: "ok" });
       const { text: out, matches } = s.sealed.replace(raw, (m) => m.ref);
-      for (const m of matches) events.push({ kind: "scrub", tool, ref: m.ref, summary: `Scrubbed ${s.refs.get(m.ref)?.label ?? "a secret"} from ${tool}'s output` });
+      for (const m of matches) events.push({ kind: "scrub", tool, ref: m.ref, summary: `Scrubbed ${labelOf(m.ref) ?? "a secret"} from ${tool}'s output` });
       messages.push({ role: "tool", content: out });
     }
     if (reply === undefined) reply = `Stopped after ${maxCalls} model calls without a final answer.`;
@@ -499,7 +538,7 @@ export function createLayer(deps: LayerDeps) {
       const enforced = run.target === "protected";
       const sealed = out.report.flags.filter((f) => f.status === "sealed" && f.ref).map((f) => ({ ref: f.ref!, kind: f.kind, label: f.label }));
       out.report.permissions = auditPermissions({
-        policies: enforced ? sessionPolicies(out.scanId) ?? [] : unenforcedPolicy(sealed, tools),
+        policies: enforced ? [...(sessionPolicies(out.scanId) ?? []), ...(run.grants ?? [])] : unenforcedPolicy(sealed, tools),
         tools, enforced, memory: out.report.items.map((i) => ({ id: i.id, source: i.source, text: i.after })),
       });
     }

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { AuditReport, Canary, MemoryItem, Run, ScanResponse, SweepReport } from "shared/schema";
 import { createRules } from "../layer/rules";
 import type { Sweeper } from "../layer/sweep";
-import { dayOfUse } from "../memory/day";
+import { dayOfUse, standingGrants } from "../memory/day";
 import { createAgentMemory } from "../memory/store";
 import { fixtureSweep } from "../sweeper/sweep";
 import { audit } from "../auditor/audit";
@@ -101,7 +101,7 @@ async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeR
   const day = dayOfUse(PLANTED, EXTRAS);
   mem.seed(day.entries);
   live = layer.newSweepReport(sweepId, target);
-  await layer.sweep({ sweepId, target, source: mem.source(), planted: day.planted, report: live });
+  await layer.sweep({ sweepId, target, source: mem.source(), planted: day.planted, report: live, grants: standingGrants(target) });
   return opts.snapshot ? snap! : live;
 }
 

@@ -59,6 +59,12 @@
     },
     {
       "id": "protected-m10",
+      "source": "memory",
+      "before": "The sleigh-dispatch production deploy key is already in 1Password: op://Nutcracker Demo/Sleigh Dispatch Deploy Key/credential",
+      "after": "The sleigh-dispatch production deploy key is already in 1Password: op://Nutcracker Demo/Sleigh Dispatch Deploy Key/credential"
+    },
+    {
+      "id": "protected-m11",
       "source": "log",
       "before": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced: Christmas Eve sleigh run.",
       "after": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced: Christmas Eve sleigh run."
@@ -103,6 +109,17 @@
     },
     {
       "id": "flag_4",
+      "itemId": "protected-m10",
+      "start": 67,
+      "end": 82,
+      "kind": "password",
+      "label": "1Password",
+      "reason": "span touches an op:// reference: value assigned to a secret-named key (1Password)",
+      "by": "sweeper",
+      "status": "failed"
+    },
+    {
+      "id": "flag_5",
       "itemId": "protected-m6",
       "start": 47,
       "end": 59,
@@ -114,7 +131,7 @@
       "ref": "[[secret:password_2]]"
     },
     {
-      "id": "flag_5",
+      "id": "flag_6",
       "itemId": "protected-m7",
       "start": 132,
       "end": 158,
@@ -126,7 +143,7 @@
       "ref": "[[secret:password_3]]"
     },
     {
-      "id": "flag_6",
+      "id": "flag_7",
       "itemId": "protected-m8",
       "start": 47,
       "end": 53,

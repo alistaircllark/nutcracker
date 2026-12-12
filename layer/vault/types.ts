@@ -1,4 +1,5 @@
-// vault@1: server → 1Password. One vault item per secret. Errors throw; the layer never falls back to plaintext.
+// vault@2: server → 1Password. One vault item per secret. Errors throw; the layer never falls back to plaintext.
+// vault@2 adds resolveReference: an op:// secret reference to an item that already lives in the demo vault.
 import type { SecretKind } from "shared/schema";
 
 export type SealMeta = { kind: SecretKind; label: string; runId: string };
@@ -6,6 +7,8 @@ export type SealMeta = { kind: SecretKind; label: string; runId: string };
 export interface Vault {
   seal(value: string, meta: SealMeta): Promise<{ itemId: string }>;
   resolve(itemId: string): Promise<string>;
+  /** vault@2: resolves an `op://Nutcracker Demo/<item>/<field>` reference. Rejects any other vault before a request. */
+  resolveReference(ref: string): Promise<string>;
   /** Deletes every item sealed under this runId; returns how many. */
   purge(runId: string): Promise<number>;
 }

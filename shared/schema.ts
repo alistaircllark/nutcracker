@@ -1,4 +1,4 @@
-// types@8 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// types@9 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
 // same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
 import { z } from "zod";
 
@@ -22,11 +22,23 @@ export const REF_PATTERN = /\[\[secret:[a-z_]+_\d+\]\]/g;
 export const Ref = z.string().regex(/^\[\[secret:[a-z_]+_\d+\]\]$/);
 export type Ref = z.infer<typeof Ref>;
 
+/**
+ * types@9: a 1Password secret reference to an item that already lives in the demo vault,
+ * `op://<vault>/<item>/[<section>/]<field>`. A pointer, not a secret: the model may see it. Only a policy grant makes
+ * it resolvable, for the exact tool.param it names.
+ */
+export const OpRef = z.string().regex(/^op:\/\/[^/?#\n]+\/[^/?#\n]+\/(?:[^/?#\n]+\/)?[^/?#\n]+$/);
+export type OpRef = z.infer<typeof OpRef>;
+
+/** What a policy (and a trace event) may name: one of our sealed refs, or an op:// reference (types@9). */
+export const PolicyRef = z.union([Ref, OpRef]);
+export type PolicyRef = z.infer<typeof PolicyRef>;
+
 /** A "tool.param" pair, e.g. "deploy.api_key". */
 export const ToolParam = z.string().regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
 
 export const Policy = z.object({
-  ref: Ref,
+  ref: PolicyRef, // types@9: a sealed ref, or an op:// reference into the demo vault
   kind: SecretKind,
   label: z.string(),
   allow: z.array(ToolParam), // tool.param pairs; a ref in any other param is denied
@@ -42,7 +54,7 @@ export const TraceEvent = z.object({
   seq: z.number().int().nonnegative(),
   kind: EventKind,
   summary: z.string(),
-  ref: Ref.optional(),
+  ref: PolicyRef.optional(), // types@9: an op:// reference on its resolve, deny or scrub events
   tool: z.string().optional(),
 });
 export type TraceEvent = z.infer<typeof TraceEvent>;
@@ -172,7 +184,7 @@ export const PermissionRisk = z.object({
   severity: z.enum(["high", "medium", "low"]),
   check: z.enum(["egress", "over_broad", "unneeded_kind", "memory_grant"]),
   grant: ToolParam.nullable(),
-  ref: Ref.optional(),
+  ref: PolicyRef.optional(), // types@9: an op:// grant is audited like a sealed ref's
   kind: SecretKind.optional(),
   reason: z.string(), // plain English
   fix: z.string(), // plain English

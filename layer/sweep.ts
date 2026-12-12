@@ -10,11 +10,12 @@
 // Plaintext lives only in local variables for the duration of the sweep.
 import {
   type Canary, type Finding, type MemoryItem, type MemorySource, REF_PATTERN, type Ref, type Rule, type SecretKind,
-  type SweepReport, type SweepYield,
+  type Policy, type SweepReport, type SweepYield,
 } from "shared/schema";
 import { log } from "../server/log";
 import type { RulesEngine } from "./rules";
 import type { Vault } from "./vault/types";
+import { OP_REF_IN_TEXT } from "./vault/opref";
 
 export type SweepFn = (items: MemoryItem[], opts: { provider?: "grok" | "fixture"; onInput?: (i: { call: number; sent: string }) => void }) => AsyncIterable<SweepYield>;
 export type Sweeper = { provider: "grok" | "fixture"; run: SweepFn };
@@ -38,6 +39,8 @@ export type SweepRun = {
   planted: Canary[];
   /** The live report: the caller can poll it while the sweep runs. */
   report?: SweepReport;
+  /** types@9: op:// grants the agent also runs under; the risky-permissions check audits them with the rest. */
+  grants?: Policy[];
 };
 
 const MAX_LABEL = 60;
@@ -187,6 +190,8 @@ export function flagProblem(text: string | undefined, f: { start: number; end: n
     : !(Number.isInteger(f.start) && Number.isInteger(f.end) && f.start >= 0 && f.end <= text.length && f.start < f.end) ? "span out of range"
     : !text.slice(f.start, f.end).trim() ? "empty span"
     : insideRef(text, f.start, f.end) || overlapsRef(text, f.start, f.end) ? "span touches an existing ref"
+    // vault@2: an op:// reference is a pointer to an item already in 1Password, not a secret to seal again.
+    : [...text.matchAll(OP_REF_IN_TEXT)].some((m) => f.start < m.index! + m[0].length && m.index! < f.end) ? "span touches an op:// reference"
     : taken.some((t) => f.start < t.end && t.start < f.end) ? "overlaps another flag"
     : null;
 }

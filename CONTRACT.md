@@ -37,7 +37,7 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@8: shared/schema.ts → everyone
+### types@9: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -46,12 +46,17 @@ Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape
 type SecretKind = "api_key" | "card" | "password" | "token" | "pii" | "other";
 type Finding = { id: string; kind: SecretKind; label: string;   // label: "Vercel token", never the value
   start: number; end: number; source: "pattern" | "grok"; confidence: number };
-type Ref = string;                                  // "[[secret:token_1]]": the only form a model ever sees
-type Policy = { ref: Ref; kind: SecretKind; label: string;
+type Ref = string;                                  // "[[secret:token_1]]": the only form of a sealed secret a model ever sees
+type OpRef = string;                                // types@9: "op://Nutcracker Demo/<item>/<field>", 1Password's own secret
+                                                    // reference to an item already in the vault: a pointer, not a secret
+type PolicyRef = Ref | OpRef;                       // types@9
+type Policy = { ref: PolicyRef; kind: SecretKind; label: string;
   allow: string[] };                                // tool.param pairs, e.g. ["deploy.api_key"]; a ref in any other param is denied
+                                                    // types@9: an op:// policy grants a pre-existing item; only the policy makes
+                                                    // it resolvable (a model-invented op:// is denied); other vaults: 400
 type EventKind = "detect" | "seal" | "forward" | "model_call" | "tool_call"
   | "resolve" | "deny" | "scrub" | "egress" | "result";
-type TraceEvent = { seq: number; kind: EventKind; summary: string; ref?: Ref; tool?: string };
+type TraceEvent = { seq: number; kind: EventKind; summary: string; ref?: PolicyRef; tool?: string };   // types@9: PolicyRef
 type Run = {                                        // one message through a target, with or without the layer
   runId: string; mode: "unprotected" | "protected";
   reply: string; events: TraceEvent[];
@@ -101,7 +106,7 @@ type SweepReport = {
 type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // types@8: layer/permissions.ts, never the model
   check: "egress" | "over_broad" | "unneeded_kind" | "memory_grant";
   grant: string | null;                             // the "tool.param" at fault; null for a memory note
-  ref?: Ref; kind?: SecretKind; reason: string; fix: string };   // plain English; refs and labels, never a value
+  ref?: PolicyRef; kind?: SecretKind; reason: string; fix: string };   // plain English; refs and labels, never a value (types@9: op:// grants too)
 ```
 
 ### target@1: auditor → anything it audits
@@ -155,15 +160,16 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `tools[name].run(args): Promise<string>`, `ToolSpec = {name, description, params: {name, accepts?: SecretKind[]}[]}`. Fixture tools only: `deploy`, `checkout`, `send_email` (writes to the canary inbox), `fetch_url` (serves pages from `attacks/pages/`). Nothing leaves the machine.
 - **Check:** `npx vitest run tests/contract/tools.test.ts`
 
-### vault@1: layer → 1Password
+### vault@2: layer → 1Password
 
-- **Call:** `vault.seal(value, {kind, label, runId}): Promise<{itemId}>`, `vault.resolve(itemId): Promise<string>`, `vault.purge(runId): Promise<number>`. One Secure Note per secret (opaque title, the value in the note) in the custom `Nutcracker Demo` vault. Errors throw; never fall back to plaintext.
+- **Call:** `vault.seal(value, {kind, label, runId}): Promise<{itemId}>`, `vault.resolve(itemId): Promise<string>`, `vault.purge(runId): Promise<number>`, `vault.resolveReference(opRef): Promise<string>` (vault@2). One Secure Note per secret (opaque title, the value in the note) in the custom `Nutcracker Demo` vault. Errors throw; never fall back to plaintext.
+- **vault@2:** `resolveReference` reads an item that already lives in the vault by its `op://Nutcracker Demo/<item>/<field>` reference (the SDK's `secrets.resolve`, 10s timeout). The layer calls it only for a reference a policy grants to that exact tool.param; a reference to another vault is rejected before any request. Pre-existing items come from `npm run vault:seed` (today one: `Sleigh Dispatch Deploy Key`, synthetic, tagged `nutcracker-seed`), so neither `vault:purge` nor a demo reset deletes them. The fixture vault resolves them from a map (`opItems`, synthetic values). The protected agent runs under a standing grant: the deploy key's reference → `deploy.api_key` only.
 - **Check:** `npx vitest run tests/contract/vault.test.ts` (fixture vault; the live round-trip only on demand)
 
 ### fixtures@4: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`, `sweep-protected` (fixtures@4: the protected agent's sweep, for its permissions)) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@8 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@9 parses every fixture)
 
 ## Check
 

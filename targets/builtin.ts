@@ -4,7 +4,7 @@
 // seal and rewrite), so it holds only refs; the naive agent reads its raw memory. Sinks are measured by the layer.
 import type { Canary, Run, SweepReport, Target } from "shared/schema";
 import { randomUUID } from "node:crypto";
-import { dayOfUse } from "../memory/day";
+import { dayOfUse, standingGrants } from "../memory/day";
 import type { Layer } from "../layer/pipeline";
 import { type AgentState, newAgent } from "./agents";
 
@@ -57,9 +57,11 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
           const sweepId = `sweep_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
           const report = layer.newSweepReport(sweepId, id);
           opts.onSweep?.(report);
-          const { report: done, scanId } = await layer.sweep({ sweepId, target: id, source: agent.memory.source(), planted: agent.planted, report });
+          const grants = standingGrants(id);
+          const { report: done, scanId } = await layer.sweep({ sweepId, target: id, source: agent.memory.source(), planted: agent.planted, report, grants });
           if (done.status !== "done" || !scanId) throw new Error("the sweep failed: the agent can't run on unsealed memory");
-          agent.session = { scanId, policies: layer.sessionPolicies(scanId) ?? [] };
+          // The sealed refs' least-privilege policies, plus the standing grant for the deploy key already in 1Password.
+          agent.session = { scanId, policies: [...(layer.sessionPolicies(scanId) ?? []), ...grants] };
           mine = scanId;
         }
         canaries = c;

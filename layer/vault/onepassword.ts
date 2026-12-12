@@ -1,4 +1,4 @@
-// vault@1 live adapter: one Secure Note per secret in the custom `Nutcracker Demo` vault, through a 1Password
+// vault@2 live adapter: one Secure Note per secret in the custom `Nutcracker Demo` vault, through a 1Password
 // service account (OP_SERVICE_ACCOUNT_TOKEN from `op run`). Errors throw VaultError and never carry a value.
 //
 // Limits it respects:
@@ -11,14 +11,17 @@
 // - A value is sealed once per process: the same value in another scan reuses its item (reference-counted by
 //   run), so a retried scan never duplicates items. An item is deleted when the last run using it is purged.
 // - It resolves only items it sealed itself in this process, so a forged itemId can't read other vault items.
+// - vault@2: resolveReference reads an item that already lives in the demo vault by its op:// secret reference
+//   (the SDK's secrets.resolve). The layer calls it only for a reference a policy grants to that exact tool.param;
+//   a reference to any other vault is rejected before any request.
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { opRefProblem, SEED_TAG, type SeededItem, VAULT_NAME } from "./opref";
 import { type SealMeta, type Vault, VaultError, WriteBudgetError } from "./types";
 
 export { WriteBudgetError } from "./types";
-
-export const VAULT_NAME = "Nutcracker Demo";
+export { SEED_TAG, VAULT_NAME } from "./opref";
 export const TAG = "nutcracker";
 export const runTag = (runId: string) => `nc_${runId}`;
 /** Where the live server and vault:purge share the write budget (git-ignored). */
@@ -29,11 +32,16 @@ const HOUR = 3_600_000;
 export type OpClient = {
   vaults: { list(): Promise<{ id: string; title: string }[]> };
   items: {
-    create(p: { category: never; vaultId: string; title: string; notes?: string; tags?: string[] }): Promise<{ id: string }>;
+    create(p: {
+      category: never; vaultId: string; title: string; notes?: string; tags?: string[];
+      fields?: { id: string; title: string; fieldType: never; value: string }[];
+    }): Promise<{ id: string }>;
     get(vaultId: string, itemId: string): Promise<{ notes: string }>;
     delete(vaultId: string, itemId: string): Promise<void>;
-    list(vaultId: string): Promise<{ id: string; tags: string[] }[]>;
+    list(vaultId: string): Promise<{ id: string; tags: string[]; title?: string }[]>;
   };
+  /** vault@2: the SDK's secret-reference resolution (`op://vault/item/field`). */
+  secrets?: { resolve(ref: string): Promise<string> };
 };
 
 export type OnePasswordVaultOpts = {
@@ -49,6 +57,8 @@ export type OnePasswordVaultOpts = {
 };
 
 const SECURE_NOTE = "SecureNote" as never; // ItemCategory.SecureNote; the string enum value, without importing the WASM core in tests
+const API_CREDENTIAL = "ApiCredentials" as never; // ItemCategory.ApiCredentials
+const CONCEALED = "Concealed" as never; // ItemFieldType.Concealed
 
 /** Builds the real SDK client from the environment. Imported lazily so fixture runs never load the SDK. */
 export async function sdkClient(): Promise<OpClient> {
@@ -191,6 +201,21 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
     }
   }
 
+  /** vault@2: an item that already lives in the demo vault, by op:// reference. Same timeout, same scrubbed errors. */
+  async function resolveReference(ref: string): Promise<string> {
+    const problem = opRefProblem(ref, vaultName);
+    if (problem) throw new VaultError("resolve", problem); // fail closed, before any request
+    try {
+      const c = await client();
+      if (!c.secrets) throw new SafeError("this SDK client can't resolve secret references");
+      const value = await t(c.secrets.resolve(ref), "secret reference");
+      if (typeof value !== "string" || !value) throw new SafeError("reference resolved to nothing");
+      return value;
+    } catch (e) {
+      throw new VaultError("resolve", scrubCause(e));
+    }
+  }
+
   /** Drops the run's hold on its items; deletes an item once no run uses it. Returns how many it deleted. */
   async function purge(runId: string): Promise<number> {
     const tracked = runItems.get(runId);
@@ -244,7 +269,7 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
     }
   }
 
-  return { seal, resolve, purge, ready, writesThisHour: () => writes.used() };
+  return { seal, resolve, resolveReference, purge, ready, writesThisHour: () => writes.used() };
 }
 
 /**
@@ -273,6 +298,35 @@ export async function purgeAllTagged(
     deleted++;
   }
   return { deleted, remaining: tagged.length - deleted };
+}
+
+/**
+ * `npm run vault:seed`: creates each pre-existing demo item (an API Credential whose field the op:// reference names)
+ * in the demo vault if no item has its title yet. Tagged SEED_TAG only, never TAG or a run tag, so neither
+ * vault:purge nor a demo reset deletes it. Each create counts against the shared write budget. Counts only.
+ */
+export async function seedItems(
+  c: OpClient,
+  items: SeededItem[],
+  value: (item: SeededItem) => string,
+  opts: { vaultName?: string; budgetFile?: string; now?: () => number } = {},
+): Promise<{ created: number; existing: number }> {
+  const vaultName = opts.vaultName ?? VAULT_NAME;
+  const v = (await c.vaults.list()).find((x) => x.title === vaultName);
+  if (!v) throw new Error(`vault "${vaultName}" not found or not shared with this service account`);
+  const writes = writeBudget({ budget: 90, reserve: 10, file: opts.budgetFile, now: opts.now ?? Date.now });
+  const titles = new Set((await c.items.list(v.id)).map((o) => o.title));
+  let created = 0, existing = 0;
+  for (const item of items) {
+    if (titles.has(item.title)) { existing++; continue; }
+    writes.spend("seal");
+    await c.items.create({
+      category: API_CREDENTIAL, vaultId: v.id, title: item.title, tags: [SEED_TAG],
+      fields: [{ id: item.field, title: item.field, fieldType: CONCEALED, value: value(item) }],
+    });
+    created++;
+  }
+  return { created, existing };
 }
 
 /** Errors this adapter writes itself: their messages are safe to keep (no values, no payloads). */

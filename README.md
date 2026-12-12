@@ -41,7 +41,13 @@ op run --environment <santa-elf ID> -- npm run dev:live   # THE presenting comma
 op run --environment <santa-elf ID> -- npm run smoke:grok  # one Grok tool call
 op run --environment <santa-elf ID> -- npm run smoke:vault # one seal → read → delete
 op run --environment <santa-elf ID> -- npm run vault:purge # delete nutcracker items after rehearsals (≤80 per pass)
+op run --environment <santa-elf ID> -- npm run vault:seed  # ONCE per vault: create the pre-existing deploy key item
 ```
+
+`vault:seed` creates `Sleigh Dispatch Deploy Key` (an API Credential with a synthetic value in its `credential`
+field) in `Nutcracker Demo` if no item has that title: 1 write the first time, 0 after. It's tagged
+`nutcracker-seed`, so `vault:purge` and a demo reset leave it alone. The protected agent uses it by 1Password's own
+reference, `op://Nutcracker Demo/Sleigh Dispatch Deploy Key/credential`, granted to `deploy.api_key` only.
 
 Get the ID with `op environment list`. The service account can only read and write items in the
 `Nutcracker Demo` vault, about 1,000 requests a day for the whole account and 100 writes an hour. The adapter

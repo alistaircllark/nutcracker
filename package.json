@@ -12,6 +12,7 @@
     "smoke:grok": "tsx server/smoke-grok.ts",
     "smoke:vault": "tsx server/smoke-vault.ts",
     "vault:purge": "tsx server/vault-purge.ts",
+    "vault:seed": "tsx server/vault-seed.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "fixtures": "tsx server/record-fixtures.ts",
