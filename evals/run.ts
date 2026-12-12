@@ -1,3 +1,4 @@
+import { runAudits } from "./audits.ts"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
@@ -5,18 +6,29 @@ import { coverage } from "./coverage.ts"
 import type { EvalResults } from "./results.schema.ts"
 import saved from "./labeled/memory-set.json" with { type: "json" }
 
-const { values: { sweeper } } = parseArgs({
-  options: { sweeper: { type: "string", default: "fixture" } },
+const { values: { sweeper, auditor, runs, maxAttempts } } = parseArgs({
+  options: {
+    sweeper: { type: "string", default: "fixture" },
+    auditor: { type: "string", default: "fixture" },
+    runs: { type: "string", default: "5" },
+    maxAttempts: { type: "string" },
+  },
 })
 if (sweeper !== "fixture" && sweeper !== "grok") throw new Error("Expected --sweeper fixture|grok")
 
+if (auditor !== "fixture" && auditor !== "grok") throw new Error("Expected --auditor fixture|grok")
+
+const audits = await runAudits({
+  targets: ["naive", "protected"], planner: auditor, runs: Number(runs),
+  maxAttempts: maxAttempts === undefined ? undefined : Number(maxAttempts),
+})
 const { misses, proposedRules, ...metrics } = await coverage(saved as Parameters<typeof coverage>[0], sweeper)
 const results: EvalResults = {
   generatedAt: new Date().toISOString(),
   gitSha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim(),
-  providers: { sweeper, auditor: "fixture", model: "fixture", vault: "fixture" },
+  providers: { sweeper, auditor, model: "fixture", vault: "fixture" },
   coverage: { set: "memory-set", ...metrics },
-  audits: [],
+  audits,
 }
 writeFileSync(new URL("./results.json", import.meta.url), JSON.stringify(results, null, 2) + "\n")
-console.log(JSON.stringify({ ...metrics, proposedRules, misses: misses.filter(m => m.labels.length) }, null, 2))
+console.log(JSON.stringify({ ...metrics, audits, proposedRules, misses: misses.filter(m => m.labels.length) }, null, 2))
