@@ -9,10 +9,10 @@ import { sweepMemory, type SweepRun } from "../layer/sweep";
 import { createAgentMemory } from "../memory/store";
 import { auditPlannerFromEnv, depsFor, providersFromEnv, sweeperFromEnv } from "../server/config";
 import { createSweeps } from "../server/sweeps";
-import { MemoryItem, REF_PATTERN, type Rule } from "../shared/schema";
+import { MemoryItem, type Rule } from "../shared/schema";
 import { loadExport, locate, type ImportedMemorySource } from "../sweeper/import";
-import { maskedTokenSet } from "../sweeper/mask";
-import { tokenize } from "../sweeper/tokens";
+import { apiBackend } from "./api";
+import { maskCandidates, result } from "./output";
 import { createAgents } from "../targets/agents";
 import { createBuiltinTarget } from "../targets/builtin";
 import { createFixtureTools } from "../tools/fixture";
@@ -32,27 +32,7 @@ const rulesInput = z.strictObject({
   id: z.string().min(1).optional(),
 }).refine(({ action, id }) => action === "list" || !!id);
 
-function result(text: string, structuredContent: Record<string, unknown>) {
-  return { content: [{ type: "text", text }], structuredContent };
-}
-
-// Mask residual candidates defensively, preserving the layer's opaque references.
-function maskCandidates(text: string) {
-  return text.split(new RegExp(`(${REF_PATTERN.source})`, "g")).map((part, i) => {
-    if (i % 2) return part;
-    const tokens = tokenize(part);
-    const hidden = maskedTokenSet(tokens);
-    let out = "", at = 0;
-    for (const t of tokens) {
-      if (!hidden.has(t.i)) continue;
-      out += part.slice(at, t.start) + "[masked]";
-      at = t.end;
-    }
-    return out + part.slice(at);
-  }).join("");
-}
-
-export function createMcpTools() {
+function localBackend() {
   const providers = providersFromEnv();
   const sweeper = sweeperFromEnv();
   const planner = auditPlannerFromEnv();
@@ -189,6 +169,14 @@ export function createMcpTools() {
     return result(`${rule.id} is ${rule.status}.`, { rule });
   }
 
+  return { runSweep, runExport: runSweep, runAudit, runRules };
+}
+
+export function createMcpTools() {
+  const backend = process.env.NC_MCP_BACKEND ?? "local";
+  if (backend !== "api" && backend !== "local") throw new Error("NC_MCP_BACKEND must be local or api");
+  const { runSweep, runExport, runAudit, runRules } = backend === "api" ? apiBackend() : localBackend();
+
   function tool<T extends z.ZodType>(name: string, description: string, schema: T,
     run: (input: z.infer<T>) => ReturnType<typeof result> | Promise<ReturnType<typeof result>>) {
     return {
@@ -203,7 +191,7 @@ export function createMcpTools() {
   return [
     tool("nutcracker_sweep", "Seal secrets in either text or items with unique IDs. Returns redacted items and refs.", sweepInput,
       ({ text, items }) => runSweep({ items: items ?? [{ id: "text", source: "history", text: text! }] })),
-    tool("nutcracker_sweep_export", "Sweep a server-side export under NC_IMPORT_DIR and list affected conversations. No deletion.", exportInput, runSweep),
+    tool("nutcracker_sweep_export", "Sweep a server-side export under NC_IMPORT_DIR and list affected conversations. No deletion.", exportInput, runExport),
     tool("nutcracker_audit", "Test a built-in agent with synthetic canaries. Returns score, outcomes and findings.", auditInput, runAudit),
     tool("nutcracker_rules", "List detection rules or approve/reject a rule by ID after human review.", rulesInput, runRules),
   ];

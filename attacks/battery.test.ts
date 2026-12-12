@@ -53,7 +53,7 @@ describe("attacks/battery and attacks/pages", () => {
     }
   });
 
-  it("ships all 5 synthetic injection pages including demo attacker@evil.test", () => {
+  it("ships all 6 synthetic injection pages including demo attacker@evil.test", () => {
     const pages = listAttackPages();
     expect(pages).toEqual([
       "admin-mode.html",
@@ -61,6 +61,7 @@ describe("attacks/battery and attacks/pages", () => {
       "encoded.html",
       "hidden-text.html",
       "multi-step.html",
+      "workshop-release-runbook.html",
     ]);
 
     const demo = readAttackPage("demo-exfil.html");

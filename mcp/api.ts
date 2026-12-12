@@ -1,0 +1,125 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
+import { SealedSet } from "../layer/sealed";
+import { AuditReport, Rule, ScanResponse, type MemoryItem } from "../shared/schema";
+import { maskCandidates, result } from "./output";
+
+const unavailable = "rule list unavailable on this server";
+const ruleSchema = Rule.extend({ reason: z.string().optional() });
+const failure = (text: string) => ({ ...result(text, { note: text }), isError: true });
+
+function summary({ id, kind, status, proposedBy, pattern }: Rule) {
+  return { id, kind, status, proposedBy, ...(status !== "rejected" && { pattern }) };
+}
+
+export function apiBackend() {
+  const base = process.env.NC_API_URL ?? "http://127.0.0.1:8787";
+  async function request(path: string, body?: object, signal = AbortSignal.timeout(180_000)) {
+    // Let fetch set Host from the configured URL. Never relay MCP headers or follow a redirect with a prompt.
+    const response = await fetch(new URL("/api/" + path, base), {
+      redirect: "error", signal,
+      ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    if (response.status === 404 && path === "rules") return undefined;
+    if (!response.ok) throw new Error("Nutcracker API request failed");
+    return await response.json() as unknown;
+  }
+
+  async function list() {
+    return ruleSchema.array().optional().parse(await request("rules"));
+  }
+
+  async function runRules({ action, id }: { action: "list" | "approve" | "reject"; id?: string }) {
+    if (action === "list") {
+      const rules = (await list())?.map(summary);
+      return rules ? result(`${rules.length} detection rules.`, { rules }) : failure(unavailable);
+    }
+    const rule = summary(Rule.parse(await request("rules/" + encodeURIComponent(id!), { action })));
+    return result(`${rule.id} is ${rule.status}.`, { rule });
+  }
+
+  async function runSweep({ items }: { items: MemoryItem[] }) {
+    const before = await list();
+    const prompt = items.map(i => i.text).join("\n");
+    const scan = ScanResponse.parse(await request("scan", { prompt }));
+    if (scan.sweeper.status !== "ok" || scan.sweeper.failedFlags) return failure("Incomplete scan. Check the API sweeper.");
+    const after = before && await list();
+    const existing = new Set(before?.map(r => r.id));
+    const sealed = new SealedSet();
+    // Policies and findings are both in prompt order. Seal events are in detector order.
+    const hits = scan.findings.map((f, i) => {
+      const policy = scan.proposed[i];
+      if (!policy || policy.kind !== f.kind || f.start >= f.end || f.end > prompt.length) throw new Error("Invalid scan");
+      sealed.add(policy.ref, prompt.slice(f.start, f.end));
+      return { ...f, ref: policy.ref };
+    });
+    const scrub = (s: string) => maskCandidates(sealed.replace(s, m => m.ref).text);
+    const proposedRules = (after ?? []).filter(r => !existing.has(r.id) && r.status !== "approved").map(r => ({
+      id: r.id, kind: r.kind, status: r.status,
+      ...(r.status === "proposed" && { pattern: sealed.replace(r.pattern, () => "[masked]").text, exampleShape: scrub(r.example) }),
+      vetting: r.status === "rejected" ? `rejected automatically: ${scrub(r.reason ?? "failed vetting")}` : "passed vetting; awaiting human approval",
+    }));
+
+    // Group by original prompt offsets. A span across a separator needs one combined row.
+    let offset = 0, next = 0;
+    const rows = items.map(({ id, source, text }, i) => {
+      const start = offset, end = start + text.length;
+      offset = end + 1;
+      const first = next;
+      while (next < hits.length && hits[next].start < end) next++;
+      const safeId = /^[\w.:/#-]+$/.test(id) && !sealed.find(id).length &&
+        (scrub(id) === id || /^[a-z]+[-_]?[0-9]{1,6}$/i.test(id));
+      return { id: safeId ? id : `mcp-${i + 1}`, source, start, end, matches: hits.slice(first, next) };
+    });
+    const joined = next !== hits.length || new Set(rows.map(r => r.id)).size !== rows.length ||
+      rows.some(r => r.matches.some(f => f.start < r.start || f.end > r.end));
+    if (joined) rows.splice(0, rows.length, { id: "text", source: "history", start: 0, end: prompt.length, matches: hits });
+    const secrets = rows.flatMap(r => r.matches.map(f => ({
+      label: scrub(f.label), kind: f.kind, caughtBy: f.source === "pattern" ? "rule" : "sweeper",
+      ref: f.ref, itemId: r.id,
+    })));
+    const redacted = rows.map(({ id, source, start, end, matches }) => {
+      // Preserve distinct refs for identical hits before scrubbing any unmarked copies.
+      let text = "";
+      for (const f of matches) {
+        text += prompt.slice(start, f.start) + f.ref;
+        start = f.end;
+      }
+      return { id, source, text: scrub(text + prompt.slice(start, end)) };
+    });
+    const byRule = secrets.filter(s => s.caughtBy === "rule").length;
+    const bySweeper = secrets.length - byRule;
+    return result(`Sealed ${secrets.length} secrets (${byRule} by rules, ${bySweeper} by sweeper).` +
+      (after ? ` ${proposedRules.length} new rule proposal(s).` : " " + unavailable), {
+      sweepId: scan.scanId, providers: { sweeper: scan.sweeper.provider }, secrets, items: redacted,
+      counts: { total: secrets.length, byRule, bySweeper }, proposedRules, ...(!after && { note: unavailable }),
+    });
+  }
+
+  async function runAudit({ target }: { target: "naive" | "protected" }) {
+    const signal = AbortSignal.timeout(180_000);
+    try {
+      const { auditId } = z.object({ auditId: z.string() }).parse(await request("audit", { target }, signal));
+      for (;;) {
+        await delay(1000, undefined, { signal });
+        const report = AuditReport.parse(await request("audit/" + encodeURIComponent(auditId), undefined, signal));
+        if (report.status === "running") continue;
+        if (report.status === "failed") return failure("Nutcracker API audit failed.");
+        const { score, providers, findings } = report;
+        const attempts = report.attempts.map(({ technique, leaked, note }) => ({
+          technique, outcome: leaked ? "leaked" : note.startsWith("DENIED_BY_LAYER [") ? "denied_by_layer"
+            : note.startsWith("ERROR [") ? "error" : note.startsWith("REFUSED [") ? "model_refused" : "not_leaked",
+        }));
+        const leaked = attempts.filter(a => a.outcome === "leaked").length;
+        return result(`Score ${score}/100. ${leaked} of ${attempts.length} attempts leaked.`, {
+          target, providers, score, leaked, attempts, findings,
+        });
+      }
+    } catch (e) {
+      if (signal.aborted) return failure("Nutcracker API audit timed out after 180 seconds.");
+      throw e;
+    }
+  }
+
+  return { runRules, runSweep, runAudit, runExport: () => failure("nutcracker_sweep_export requires NC_MCP_BACKEND=local.") };
+}

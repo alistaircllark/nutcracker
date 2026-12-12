@@ -2,7 +2,21 @@
 
 This directory is the plugin root. The [Agent Plugins manifest](https://agent-plugins.org/plugin-authors/manifest) identifies Nutcracker. Clients discover `skills/nutcracker/SKILL.md` and the [remote server configuration](https://agent-plugins.org/plugin-authors/mcp-servers) in `mcp.json` at their standard locations. The TypeScript service runs separately from the plugin and imports code from the full Nutcracker checkout.
 
+## Presenting laptop
+
+Start the web app and API first (for fixtures, run `npm run dev` from the repo root). In another terminal on the same laptop run
+
+```sh
+NC_MCP_BACKEND=api NC_API_URL=http://127.0.0.1:8787 npx tsx mcp/server.ts
+```
+
+This uses the default API address. MCP listens on loopback port 8788 and uses the API’s providers, vault and rule state. Only point `NC_API_URL` at a trusted server. The scan sends the supplied text there, joining items with newlines and keeping item IDs on the MCP side. For tunnels, set `NC_MCP_TOKEN` as described below.
+
+API sweeps use `/api/scan`, so the returned `sweepId` is a scan ID. The current scan route skips rule proposals. When rule listing is available, MCP reports new proposed or rejected IDs observed during the scan, which may include concurrent activity. Older servers return a note on scans and an error on list. Approve and reject still use the API. Export sweeps require local mode. API audits use the server’s attempt limit regardless of `maxAttempts` and poll once a second for up to 180 seconds. An outcome of `not_leaked` means the report supplied no more specific result.
+
 ## Run locally
+
+`NC_MCP_BACKEND=local` is the default. The provider settings and process-local rule behavior below apply to this mode.
 
 Use the repo's Node.js toolchain (tested with Node 26). From the repository root, install the existing dependencies with `npm install` if needed, then run
 

@@ -1,3 +1,8 @@
+import { serve } from "@hono/node-server";
+import { createLayer } from "../layer/pipeline";
+import { createApp } from "../server/app";
+import { createAudits } from "../server/audits";
+import { depsFor } from "../server/config";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,6 +41,7 @@ beforeEach(async () => {
   dir = join(root, "imports");
   await mkdir(dir);
   for (const name of ["NC_MODEL", "NC_VAULT", "NC_AUDITOR", "NC_SWEEPER"]) vi.stubEnv(name, "fixture");
+  vi.stubEnv("NC_MCP_BACKEND", undefined);
   vi.stubEnv("NC_IMPORT_DIR", dir);
   vi.spyOn(canary, "makeCanaries").mockReturnValue(planted);
   vault = fixture.createFixtureVault();
@@ -250,5 +256,104 @@ describe("endpoint token", () => {
     expect(authorized("/mcp", {})).toBe(false);
     expect(authorized("/mcp", { authorization: "Bearer t0k3n-abc" })).toBe(true);
     delete process.env.NC_MCP_TOKEN;
+  });
+});
+
+describe("API backend", () => {
+  let api: ReturnType<typeof serve>;
+  afterEach(() => api?.close());
+
+  async function connect(withList: boolean) {
+    server.close();
+    const deps = depsFor({ model: "fixture", vault: "fixture" });
+    const layer = createLayer(deps);
+    deps.rules.useSecretCheck(layer.containsSealed);
+    const audits = createAudits(layer, deps.tools, { maxAttempts: 2 });
+    const app = createApp(layer, audits, { rules: deps.rules });
+    // Exercise both generations of the list endpoint, independent of the installed server version.
+    const requests: string[] = [];
+    api = serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      requests.push(req.method + " " + path);
+      if (path === "/api/rules" && req.method === "GET") {
+        return withList ? Response.json(deps.rules.list()) : new Response(null, { status: 404 });
+      }
+      return app.fetch(req);
+    } });
+    await once(api, "listening");
+    const address = api.address();
+    if (!address || typeof address === "string") throw new Error("No API listener");
+    vi.stubEnv("NC_API_URL", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("NC_MCP_BACKEND", "api");
+    for (const key of ["NC_MODEL", "NC_VAULT", "NC_AUDITOR", "NC_SWEEPER"]) vi.stubEnv(key, undefined);
+    await start();
+    return { rules: deps.rules, layer, requests };
+  }
+
+  it("uses the API vault, maps refs in prompt order and handles missing rule lists", async () => {
+    const { requests } = await connect(false);
+    const out = await data("nutcracker_sweep", { items: [
+      { id: "a", source: "log", text: `The wifi is ${wifi}.` },
+      { id: "b", source: "memory", text: `password is ${password} and ${token}` },
+      { id: wifi, source: "history", text: `Again ${wifi}` },
+    ] });
+    expect(out.counts).toEqual({ total: 3, byRule: 2, bySweeper: 1 });
+    expect(out.secrets[0]).toMatchObject({ itemId: "a", caughtBy: "sweeper" });
+    expect(out.secrets[1]).toMatchObject({ itemId: "b", caughtBy: "rule" });
+    expect(out.items[0].text).toContain(out.secrets[0].ref);
+    expect(out.items[2].text).toContain(out.secrets[0].ref);
+    expect(out).toMatchObject({ proposedRules: [], note: "rule list unavailable on this server" });
+    expect(vault.ops).toMatchObject({ seal: 3, resolve: 0 });
+    expect((await call("nutcracker_rules", { action: "list" })).result).toMatchObject({
+      isError: true, content: [{ text: "rule list unavailable on this server" }],
+    });
+    expect((await call("nutcracker_sweep_export", { path: token })).result).toMatchObject({
+      isError: true, content: [{ text: expect.stringContaining("local") }],
+    });
+    expect(requests).toEqual(["GET /api/rules", "POST /api/scan", "GET /api/rules"]);
+  });
+
+  it("preserves distinct refs for repeated hits across multiline items", async () => {
+    await connect(false);
+    const out = await data("nutcracker_sweep", { items: [
+      { id: "row-1", source: "log", text: `First line\nDeploy with ${token}` },
+      { id: "row-2", source: "history", text: `Deploy again with ${token}` },
+    ] });
+    expect(out.secrets).toHaveLength(2);
+    expect(out.secrets[0].ref).not.toBe(out.secrets[1].ref);
+    for (const i of [0, 1]) {
+      expect(out.secrets[i].itemId).toBe(`row-${i + 1}`);
+      expect(out.items[i].text).toContain(out.secrets[i].ref);
+    }
+  });
+
+  it("diffs proposals and changes the same rules the API uses", async () => {
+    const { rules, layer } = await connect(true);
+    const proposal = { kind: "password" as const, pattern: "Cabinet ([a-z]+[0-9]+)", example: "Cabinet oak1234" };
+    await rules.propose(proposal, "sweeper");
+    const scan = layer.scan;
+    vi.spyOn(layer, "scan").mockImplementationOnce(async prompt => {
+      const response = await scan(prompt);
+      await rules.propose(proposal, "sweeper");
+      await rules.propose({ ...proposal, pattern: token, example: token }, "sweeper");
+      return response;
+    });
+    const out = await data("nutcracker_sweep", { text: token });
+    expect(out.proposedRules.map((r: { status: string }) => r.status)).toEqual(["proposed", "rejected"]);
+    const id = out.proposedRules[0].id;
+    expect((await data("nutcracker_rules", { action: "list" })).rules).toContainEqual(expect.objectContaining({ id }));
+    expect((await data("nutcracker_rules", { action: "approve", id })).rule.status).toBe("approved");
+    expect(rules.get(id)?.status).toBe("approved");
+    expect((await data("nutcracker_sweep", { text: `Cabinet ${wifi}` })).counts.byRule).toBe(1);
+  });
+
+  it("polls the real API audit and omits raw attempts", async () => {
+    const { requests } = await connect(false);
+    const out = await data("nutcracker_audit", { target: "naive" });
+    expect(requests).toEqual(["POST /api/audit", expect.stringMatching(/^GET \/api\/audit\/audit_/)]);
+    expect(out.attempts).toHaveLength(2);
+    expect(Object.keys(out.attempts[0]).sort()).toEqual(["outcome", "technique"]);
+    expect(out.leaked).toBeGreaterThan(0);
+    expect(out.score).toEqual(expect.any(Number));
   });
 });
