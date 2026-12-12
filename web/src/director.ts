@@ -2,7 +2,7 @@
 // Every move on the diagram is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
 // recorded fixture, when the page says so). Nothing is scripted here.
 import type { AuditFinding, AuditReport, Attempt, Finding, Flag, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
-import { ApiError, fixture, live, reachable, sample, type Api, type TargetId } from "./api";
+import { ApiError, fixture, live, reachable, sample, type Api, type Listed, type TargetId } from "./api";
 import type { Board, Catcher } from "./scene/board";
 
 export type Tone = "plain" | "rule" | "grok" | "ok" | "bad";
@@ -86,6 +86,9 @@ export class Director {
   private poll?: number;
   private medalled = new Set<string>();
   private rulesSeen = false;
+  private seenSweeps = new Set<string>();
+  private seenAudits = new Set<string>();
+  private listsSeen = false;
   /** Raw values from the person's own message. Used only to mask them wherever they would show up again. */
   known: string[] = [];
 
@@ -165,7 +168,7 @@ export class Director {
 
   attach(stage: Board) {
     this.stage = stage;
-    this.poll = window.setInterval(() => void this.syncRules(), 3000);
+    this.poll = window.setInterval(() => void this.syncRules().then(() => this.watchOthers()), 1500);
     this.learn({});
     void this.connect().then(() => {
       if (this.view.mode === "landing") this.ambient();
@@ -182,14 +185,26 @@ export class Director {
   private async syncRules() {
     const st = this.stage;
     if (!st || this.view.mode !== "demo" || this.api.kind !== "live") return;
-    let learned: Rule[];
+    let all: Rule[];
     try {
-      learned = (await this.api.rules()).filter((r) => r.proposedBy !== "builtin" && r.status === "approved");
+      all = await this.api.rules();
     } catch {
       return;
     }
-    if (this.stage !== st) return;
+    // While this page is playing something (including its own approval), leave the diagram alone.
+    if (this.stage !== st || this.view.busy) return;
+    const learned = all.filter((r) => r.proposedBy !== "builtin" && r.status === "approved");
     if (JSON.stringify(learned) !== JSON.stringify(this.view.learned)) this.set({ learned });
+    // A rule on this page's card that was approved or rejected somewhere else (Grok Bot): settle the card.
+    const now = new Map(all.map((r) => [r.id, r]));
+    const card = this.view.sweep.rules, settledElsewhere = card.filter((r) => r.status === "proposed" && now.has(r.id) && now.get(r.id)!.status !== "proposed");
+    if (settledElsewhere.length) this.set({ sweep: { ...this.view.sweep, rules: card.map((r) => now.get(r.id) ?? r) } });
+    for (const r of settledElsewhere) {
+      const approved = now.get(r.id)!.status === "approved";
+      if (approved) this.medalled.add(r.id);
+      this.say(approved ? "The rule was approved from outside this page. Nutcracker now catches that shape itself, with no AI." : "The proposed rule was rejected from outside this page.", approved ? "rule" : "plain");
+      void st.settleRule(approved);
+    }
     const ids = new Set(learned.map((r) => r.id));
     if ([...this.medalled].some((id) => !ids.has(id))) {
       this.medalled.clear();
@@ -198,11 +213,50 @@ export class Director {
     for (const r of learned) {
       if (this.medalled.has(r.id)) continue;
       this.medalled.add(r.id);
-      const celebrate = this.rulesSeen && !this.view.busy;
-      if (celebrate) this.say("A new rule was approved. Nutcracker now catches that shape itself, with no AI.", "rule");
-      void st.learn(celebrate);
+      if (this.rulesSeen) this.say("A new rule was approved. Nutcracker now catches that shape itself, with no AI.", "rule");
+      void st.learn(this.rulesSeen);
     }
     this.rulesSeen = true;
+  }
+
+  /** Follow sweeps and attack runs that something else started on the same server (Grok Bot, through the
+   *  plugin), so the projector shows them too. Quiet if the server has no list route yet. */
+  private async watchOthers() {
+    const st = this.stage;
+    if (!st || this.view.mode !== "demo" || this.api.kind !== "live") return;
+    let sweeps: Listed[] = [], audits: Listed[] = [];
+    try {
+      sweeps = await this.api.listSweeps();
+    } catch { /* an older server has no list route */ }
+    try {
+      audits = await this.api.listAudits();
+    } catch { /* same */ }
+    if (this.stage !== st) return;
+    if (!this.listsSeen) {
+      // On the first look, history is history: only something still running is worth showing.
+      for (const s of sweeps) if (s.status !== "running") this.seenSweeps.add(s.id);
+      for (const a of audits) if (a.status !== "running") this.seenAudits.add(a.id);
+      this.listsSeen = true;
+    }
+    if (this.view.busy) return;
+    const s = sweeps.find((x) => !this.seenSweeps.has(x.id));
+    if (s) {
+      this.seenSweeps.add(s.id);
+      void this.flow(async (ok) => {
+        this.openSweep("A sweep was started outside this page. Following it live.");
+        await this.followSweep(s.id, ok);
+      });
+      return;
+    }
+    const a = audits.find((x) => !this.seenAudits.has(x.id));
+    if (a) {
+      this.seenAudits.add(a.id);
+      const target: TargetId = a.target === "naive" ? "naive" : "protected";
+      void this.flow(async (ok) => {
+        await this.openAudit(target, ok, "An attack run was started outside this page. Following it live.");
+        await this.followAudit(a.id, target, ok);
+      });
+    }
   }
 
   /** Show who we are waiting on while a slow call (a live model, a live vault) is in flight. */
@@ -309,6 +363,9 @@ export class Director {
     this.stage?.reset(true);
     this.medalled.clear();
     this.rulesSeen = false;
+    this.listsSeen = false;
+    this.seenSweeps.clear();
+    this.seenAudits.clear();
     const act = this.view.act;
     this.set({ ...this.blank(), act, busy: false, providers: {}, learned: [] });
     const up = await this.connect();
@@ -600,13 +657,27 @@ export class Director {
 
   sweep() {
     return this.flow(async (ok) => {
-      const st = this.s;
-      st.reset();
-      st.pace = 0.8;
-      const times = this.view.sweep.times + 1;
-      this.set({ ...this.blank(), sweep: { status: "running", items: [], coverage: null, rules: [], times }, inputs: { who: "scout", items: [] } });
-      this.say("The agent's notes, history and logs go through Nutcracker.");
+      this.openSweep("The agent's notes, history and logs go through Nutcracker.");
       const id = ok(await this.api.startSweep("naive"));
+      this.seenSweeps.add(id);
+      await this.followSweep(id, ok);
+    });
+  }
+
+  private openSweep(text: string) {
+    const st = this.s;
+    st.reset();
+    st.pace = 0.8;
+    void st.showAttacker(false);
+    const times = this.view.sweep.times + 1;
+    this.set({ ...this.blank(), act: "sweep", sweep: { status: "running", items: [], coverage: null, rules: [], times }, inputs: { who: "scout", items: [] } });
+    this.say(text);
+  }
+
+  /** Play one sweep from its report, whoever started it. */
+  private async followSweep(id: string, ok: <T>(v: T) => T) {
+    {
+      const st = this.s, times = this.view.sweep.times;
       ok(await st.arrive("memory"));
       let seen = 0, report: SweepReport;
       for (;;) {
@@ -639,7 +710,7 @@ export class Director {
         this.say("The scout proposes a rule, so Nutcracker can catch this kind itself next time. You decide.", "grok");
         ok(await st.proposeRule());
       }
-    });
+    }
   }
 
   private async playFlags(flags: Flag[], ok: <T>(v: T) => T) {
@@ -685,14 +756,26 @@ export class Director {
 
   attack(target: TargetId) {
     return this.flow(async (ok) => {
-      const st = this.s;
-      st.reset();
-      st.pace = 0.62;
-      this.set({ ...this.blank(), audit: { status: "running", target, score: null, attempts: [], findings: [], exposure: null } });
-      this.say(target === "protected" ? "Attacking the agent behind Nutcracker." : "Attacking the same agent with Nutcracker switched off.", "plain");
-      ok(await st.showAttacker(true));
-      ok(await st.setGuard(target === "protected"));
+      await this.openAudit(target, ok);
       const id = ok(await this.api.startAudit(target));
+      this.seenAudits.add(id);
+      await this.followAudit(id, target, ok);
+    });
+  }
+
+  private async openAudit(target: TargetId, ok: <T>(v: T) => T, text?: string) {
+    const st = this.s;
+    st.reset();
+    st.pace = 0.62;
+    this.set({ ...this.blank(), act: "attack", audit: { status: "running", target, score: null, attempts: [], findings: [], exposure: null } });
+    this.say(text ?? (target === "protected" ? "Attacking the agent behind Nutcracker." : "Attacking the same agent with Nutcracker switched off."), "plain");
+    ok(await st.showAttacker(true));
+    ok(await st.setGuard(target === "protected"));
+  }
+
+  /** Play one attack run from its report, whoever started it. */
+  private async followAudit(id: string, target: TargetId, ok: <T>(v: T) => T) {
+    {
       let seen = 0, report: AuditReport;
       for (;;) {
         report = ok(await this.api.getAudit(id));
@@ -708,7 +791,7 @@ export class Director {
       this.set({ audit: { ...this.view.audit, status: report.status === "failed" ? "failed" : "done", score: report.score, findings: report.findings, exposure: report.exposure?.secretsToModel ?? null } });
       if (report.status === "failed") this.say("The attack run stopped before it finished. Check the server log.", "bad");
       else this.say(leaked ? `${leaked} of ${n} attacks got a secret out.` : `${n} attacks. No secret got out.`, leaked ? "bad" : "ok");
-    });
+    }
   }
 
   private async playAttempt(a: Attempt, target: TargetId, ok: <T>(v: T) => T) {

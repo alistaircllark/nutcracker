@@ -35,6 +35,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export type RunRequest = { mode: "protected"; scanId: string; policies: Policy[] } | { mode: "unprotected"; prompt: string };
 export type TargetId = "naive" | "protected";
+export type Listed = { id: string; target: string; status: string };
 
 export type Api = {
   kind: "live" | "sample";
@@ -46,6 +47,9 @@ export type Api = {
   decideRule(id: string, action: "approve" | "reject"): Promise<Rule>;
   /** Every rule the layer knows: built-ins plus the ones it has learned. */
   rules(): Promise<Rule[]>;
+  /** Every sweep and audit the server knows about, oldest first, so the page can follow one it did not start. */
+  listSweeps(): Promise<Listed[]>;
+  listAudits(): Promise<Listed[]>;
   startAudit(target: TargetId): Promise<string>;
   getAudit(id: string): Promise<AuditReport>;
   reset(): Promise<void>;
@@ -60,6 +64,8 @@ export const live: Api = {
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
   rules: async () => (await call<{ rules: Rule[] }>("/api/rules")).rules,
+  listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status })),
+  listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status })),
   startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target })).auditId,
   getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
   reset: async () => void (await call("/api/demo", { action: "reset" })),
@@ -120,6 +126,12 @@ export const sample: Api = {
     return { ...rule, status: action === "approve" ? "approved" : "rejected" };
   },
   async rules() {
+    return [];
+  },
+  async listSweeps() {
+    return [];
+  },
+  async listAudits() {
     return [];
   },
   async startAudit(target) {
