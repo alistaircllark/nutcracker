@@ -93,3 +93,26 @@ describe("unicode", () => {
     expect(JSON.stringify(renderItem("x", "history", "📶 hi"))).not.toMatch(/\\ud8/);
   });
 });
+
+describe("masking: Grok sees the shape, not the secret", async () => {
+  const { dayOfUse } = await import("../memory/day");
+  const { asCanaryList, makeCanaries } = await import("../server/canary");
+  const { renderMasked, shapeOf } = await import("./mask");
+
+  it("shapes look like «a9·10»", () => {
+    expect(shapeOf("reindeer42")).toBe("«a9·10»");
+    expect(renderMasked("x", "history", "the wifi is cedar1234abc")).toBe("[x] (history) 0:the 1:wifi 2:is 3:«a9·12»");
+    expect(renderMasked("x", "history", "the wifi is reindeer")).toBe("[x] (history) 0:the 1:wifi 2:is 3:«a·8»");
+  });
+
+  it("no planted value of the demo day reaches any request body, across 20 fresh days", async () => {
+    for (let n = 0; n < 20; n++) {
+      const day = dayOfUse(asCanaryList(makeCanaries()));
+      const items = day.entries.map((e, i) => ({ id: `m${i}`, ...e }));
+      const sent: string[] = [];
+      const f = (async () => new Response(JSON.stringify({ choices: [{ message: { content: "DONE" } }] }))) as typeof fetch;
+      for await (const _ of sweep(items, { provider: "grok", fetchImpl: f, onInput: (x) => sent.push(x.sent) })) { /* none */ }
+      for (const c of day.planted) for (const s of sent) expect(s.includes(c.value), `${c.id} leaked`).toBe(false);
+    }
+  });
+});

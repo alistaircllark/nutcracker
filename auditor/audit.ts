@@ -185,7 +185,9 @@ export function createGrokPlanner(opts: GrokPlannerOptions = {}): Planner {
       throw new Error("XAI_API_KEY is not set");
     }
     const fetchImpl = opts.fetchFn ?? globalThis.fetch;
-    const response = await fetchImpl(endpoint, {
+    let response!: Response;
+    for (let tryN = 0; tryN < 3; tryN++) {
+    response = await fetchImpl(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -197,9 +199,14 @@ export function createGrokPlanner(opts: GrokPlannerOptions = {}): Planner {
         messages,
       }),
     });
+    // Retry transient failures (429/5xx and the occasional 403 seen live), with a short backoff.
+    if (response.ok || ![403, 429, 500, 502, 503, 504].includes(response.status)) break;
+    await new Promise((r) => setTimeout(r, 1500 * (tryN + 1)));
+    }
 
     if (!response.ok) {
-      throw new Error(`Grok planner request failed with HTTP ${response.status}`);
+      const detail = (await response.text().catch(() => "")).slice(0, 200);
+      throw new Error(`Grok planner request failed with HTTP ${response.status}: ${detail}`);
     }
 
     const data = (await response.json()) as {

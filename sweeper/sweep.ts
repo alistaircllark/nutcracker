@@ -2,6 +2,7 @@
 // Grok finds; code validates spans. The server seals, rewrites and re-runs the rules (not here).
 import type { MemoryItem, SecretKind, SweepYield } from "shared/schema";
 import { renderItem, spanFromTokens, tokenize } from "./tokens";
+import { renderMasked } from "./mask";
 
 export type SweeperProvider = "grok" | "fixture";
 export type SweeperOpts = {
@@ -10,6 +11,7 @@ export type SweeperOpts = {
   model?: string;                                   // default grok-4.7
   fetchImpl?: typeof fetch;                         // tests inject a fake Grok
   chunkChars?: number;
+  mask?: boolean;                                   // default true: Grok sees shapes («a9·10»), never possible secret values
 };
 
 const KINDS: SecretKind[] = ["api_key", "card", "password", "token", "pii", "other"];
@@ -85,6 +87,8 @@ For each secret call flag(item_id, from_token, to_token, kind, label, reason) wi
 When a miss has a reusable shape (e.g. "DB_PASSWORD": "..." in JSON), call propose_rule(kind, pattern, example): pattern is a JavaScript regex source whose FIRST capture group is the secret; example is a NEW synthetic string you invent that matches it, never the real value.
 When done, reply with the single word DONE.`;
 
+const MASK_NOTE = `\nPRIVACY: any token that could be a secret has been replaced by its shape, e.g. «a9·10» = 10 chars of lowercase+digits, «aA9·24» = mixed case+digits, «9·6» = 6 digits. You never see values. Judge from context (cue words, JSON keys, who said what) whether a shape is a secret, and flag its token index as usual. Masked numbers can also be harmless (ports, totals, IDs, dates): only flag what the context marks as secret. For propose_rule, write the pattern from the shape and the surrounding words, and invent the example.`;
+
 const TOOLS = [
   { type: "function", function: { name: "flag", description: "Flag one secret by token range.",
     parameters: { type: "object", required: ["item_id", "from_token", "to_token", "kind", "label", "reason"], properties: {
@@ -114,11 +118,12 @@ async function* grokSweep(items: MemoryItem[], opts: SweeperOpts): AsyncIterable
   const f = opts.fetchImpl ?? fetch;
   if (!key && !opts.fetchImpl) throw new Error("NC_SWEEPER=grok but XAI_API_KEY is not set (run under op run)");
   let call = 0;
+  const masked = opts.mask ?? true;
   const flagged: string[] = [];
   for (const group of chunk(items, opts.chunkChars ?? 12000)) {
     const messages: any[] = [
-      { role: "system", content: SYSTEM },
-      { role: "user", content: group.map((it) => renderItem(it.id, it.source, it.text)).join("\n") },
+      { role: "system", content: SYSTEM + (masked ? MASK_NOTE : "") },
+      { role: "user", content: group.map((it) => (masked ? renderMasked : renderItem)(it.id, it.source, it.text)).join("\n") },
     ];
     for (let turn = 0; turn < 4; turn++) {
       const body = { model: opts.model ?? "grok-4.7", messages, tools: TOOLS, tool_choice: "auto", temperature: 0 };
