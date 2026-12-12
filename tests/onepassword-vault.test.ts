@@ -1,5 +1,5 @@
 // vault@1 live adapter, offline: a fake SDK client stands in for 1Password. Proves idempotent seal, the write
-// budget, opaque titles and tags, purge (tracked and by tag), fail-closed resolve, and value-free errors.
+// budget, labelled titles (never the value) and tags, purge (tracked and by tag), fail-closed resolve, and value-free errors.
 import { describe, expect, it } from "vitest";
 import { createOnePasswordVault, type OpClient, purgeAllTagged, runTag, TAG, WriteBudgetError } from "../layer/vault/onepassword";
 import { VaultError } from "../layer/vault/types";
@@ -31,17 +31,29 @@ function fakeClient(opts: { failCreate?: boolean; vaults?: { id: string; title: 
 const meta = { kind: "token" as const, label: "Deploy token", runId: "scan_a" };
 
 describe("1Password vault adapter (offline)", () => {
-  it("seals one Secure Note in the demo vault with an opaque title and tags, and resolves it", async () => {
+  it("seals one Secure Note in the demo vault, titled with its label and kind, and resolves it", async () => {
     const f = fakeClient();
     const v = createOnePasswordVault({ client: async () => f.client });
     const { itemId } = await v.seal("synthetic-secret-1", meta);
     const item = f.items.get(itemId)!;
     expect(item.vaultId).toBe("v_demo");
-    expect(item.title).toMatch(/^nc-[0-9a-f]{12}$/);
-    expect(item.title).not.toContain("token");
+    expect(item.title).toMatch(/^Deploy token \(token\) · nc-[0-9a-f]{12}$/);
+    expect(item.title).not.toContain("synthetic-secret-1");
     expect(item.tags).toEqual([TAG, runTag("scan_a")]);
     expect(await v.resolve(itemId)).toBe("synthetic-secret-1");
     expect(f.calls.vaults).toBe(1); // vault id looked up once and cached
+  });
+
+  it("never puts the value in the title: a label that carries it is replaced by the kind", async () => {
+    const f = fakeClient();
+    const v = createOnePasswordVault({ client: async () => f.client });
+    const leaky = await v.seal("snowglobe42fixture", { kind: "password", label: "wifi is snowglobe42fixture", runId: "scan_b" });
+    expect(f.items.get(leaky.itemId)!.title).toMatch(/^password · nc-[0-9a-f]{12}$/);
+    const same = await v.seal("reindeer-42", { kind: "password", label: "reindeer-42", runId: "scan_b" });
+    expect(f.items.get(same.itemId)!.title).toMatch(/^password · nc-[0-9a-f]{12}$/);
+    const part = await v.seal("reindeer-42-long-value", { kind: "password", label: "reindeer-42", runId: "scan_b" });
+    expect(f.items.get(part.itemId)!.title).toMatch(/^password · nc-[0-9a-f]{12}$/);
+    for (const it of f.items.values()) expect(it.title).not.toContain(it.notes);
   });
 
   it("is idempotent per value: a retry, a concurrent seal or another run makes one item", async () => {

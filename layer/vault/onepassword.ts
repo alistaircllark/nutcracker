@@ -170,7 +170,7 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
         const item = await t(c.items.create({
           category: SECURE_NOTE,
           vaultId: vid,
-          title: `nc-${randomBytes(6).toString("hex")}`, // opaque: no kind, label or value in the title
+          title: itemTitle(value, meta), // what it is (label and kind) plus a random id; never the value
           notes: value,
           tags: [TAG, runTag(meta.runId)],
         }), "create");
@@ -333,6 +333,16 @@ export async function seedItems(
 class SafeError extends Error {}
 
 /** SDK errors come from the WASM core; keep only their class name. Keep our own messages. */
+/**
+ * The item's title in 1Password: the secret's label and kind, so the vault's owner can tell items apart, plus a
+ * random id. It never carries the value: a label that contains the value (a model wrote it) is dropped for the kind.
+ */
+export function itemTitle(value: string, meta: SealMeta): string {
+  const label = String(meta.label ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  const safe = label && !label.includes(value) && !value.includes(label) ? `${label} (${meta.kind})` : meta.kind;
+  return `${safe} · nc-${randomBytes(6).toString("hex")}`;
+}
+
 function scrubCause(e: unknown): string {
   if (e instanceof SafeError) return e.message;
   if (e instanceof Error) return e.name;

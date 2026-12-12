@@ -34,7 +34,7 @@ This README is the quick start; if it disagrees with `CONTRACT.md`, the contract
 - **One custom vault.** The service account's access is scoped to the `Nutcracker Demo` vault (a 1Password
   setting). The adapter looks that vault up by name ([onepassword.ts](layer/vault/onepassword.ts#L118)) and rejects
   an `op://` reference to any other vault before it sends a request ([layer/vault/opref.ts](layer/vault/opref.ts#L29)).
-- **Seal: one item per secret.** Each detected secret becomes a Secure Note with an opaque title (`nc-<random>`),
+- **Seal: one item per secret.** Each detected secret becomes a Secure Note titled with its label and kind plus a random id (`wifi value (password) · nc-<random>`, never the value),
   tagged with its run ([onepassword.ts](layer/vault/onepassword.ts#L153)). The layer seals rule hits in
   [layer/pipeline.ts](layer/pipeline.ts#L114) and the sweeper's flags in [layer/sweep.ts](layer/sweep.ts#L56).
 - **Resolve at tool-call time.** The value is read from 1Password at the moment a tool call passes a reference to a

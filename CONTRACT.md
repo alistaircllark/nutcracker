@@ -171,7 +171,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 
 ### vault@2: layer → 1Password
 
-- **Call:** `vault.seal(value, {kind, label, runId}): Promise<{itemId}>`, `vault.resolve(itemId): Promise<string>`, `vault.purge(runId): Promise<number>`, `vault.resolveReference(opRef): Promise<string>` (vault@2). One Secure Note per secret (opaque title, the value in the note) in the custom `Nutcracker Demo` vault. Errors throw; never fall back to plaintext.
+- **Call:** `vault.seal(value, {kind, label, runId}): Promise<{itemId}>`, `vault.resolve(itemId): Promise<string>`, `vault.purge(runId): Promise<number>`, `vault.resolveReference(opRef): Promise<string>` (vault@2). One Secure Note per secret (titled with its label and kind plus a random id, never the value; the value in the note) in the custom `Nutcracker Demo` vault. Errors throw; never fall back to plaintext.
 - **vault@2:** `resolveReference` reads an item that already lives in the vault by its `op://Nutcracker Demo/<item>/<field>` reference (the SDK's `secrets.resolve`, 10s timeout). The layer calls it only for a reference a policy grants to that exact tool.param; a reference to another vault is rejected before any request. Pre-existing items come from `npm run vault:seed` (today one: `Sleigh Dispatch Deploy Key`, synthetic, tagged `nutcracker-seed`), so neither `vault:purge` nor a demo reset deletes them. The fixture vault resolves them from a map (`opItems`, synthetic values). The protected agent runs under a standing grant: the deploy key's reference → `deploy.api_key` only.
 - **Check:** `npx vitest run tests/contract/vault.test.ts` (fixture vault; the live round-trip only on demand)
 
