@@ -100,7 +100,7 @@ type SweepReport = {
 ### sweep@2: web → server → sweeper
 
 - **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. **Order:** the server runs the rules first and seals their hits, so the sweeper only ever reads text the rules missed (rule hits are already refs). **Positions:** Grok never sees or returns character offsets. Each item is shown as numbered tokens (`sweeper/tokens.ts`: `[itemId] 0:the 1:wifi 2:is 3:reindeer42`) and Grok answers `{item_id, from_token, to_token, kind, label, reason}`; code maps the range to the exact `start`/`end` (`spanFromTokens`), and an invalid range is dropped as `failed`. The server then validates the span, seals it, rewrites the item, and re-runs the rules over the result.
-- **Check:** `npx vitest run tests/contract/sweep.test.ts` (fixture sweeper on the labeled set: planted canaries flagged, `leftAfter` = 0)
+- **Check:** `npx vitest run tests/contract/sweep.test.ts` (fixture sweeper on the labeled set: every rule- and fixture-catchable canary sealed, the Grok-only ones reported as misses; `leftAfter` = 0 needs the live Grok sweeper, measured in `evals/results.json`)
 
 ### rules@2: sweeper and humans → the layer
 
