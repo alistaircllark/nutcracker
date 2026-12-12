@@ -254,7 +254,7 @@ fixture runs, never typed by hand.
 | `fixtures/scans/scan-voice.json` | `ScanResponse` | spoken prompt: rules catch the token and card, the sweeper the wifi password (blocker panel) |
 | `fixtures/audits/naive-done.json` | `AuditReport` | auditor vs the unprotected agent: leaks, low score |
 | `fixtures/audits/swept-done.json` | `AuditReport` | auditor vs the swept, protected agent: 0 leaks |
-| `fixtures/sweeps/*.json` | `SweepReport` | `sweep-running`, `sweep-done`, `sweep-with-rule` (land with the sweep routes) |
+| `fixtures/sweeps/*.json` | `SweepReport` | `sweep-running`, `sweep-done`, `sweep-with-rule` |
 
 **Endpoints** (full shapes in `CONTRACT.md` → Interfaces):
 
@@ -264,8 +264,11 @@ fixture runs, never typed by hand.
 | `POST /api/run` | `{mode: "protected", scanId, policies}` or `{mode: "unprotected", prompt}` → `Run` |
 | `GET /api/runs/:id` | → `Run` |
 | `POST /api/audit` | `{target: "naive" \| "protected"}` → `{auditId}`; then poll `GET /api/audit/:id` (1s) → `AuditReport` |
-| `POST /api/sweep` | `{target}` → `{sweepId}`; poll `GET /api/sweep/:id` → `SweepReport` *(landing next)* |
-| `POST /api/rules/:id` | `{action: "approve" \| "reject"}` → `Rule` *(landing next)* |
+| `POST /api/sweep` | `{target}` → `{sweepId}`; poll `GET /api/sweep/:id` → `SweepReport` (seals, rewrites memory, proposes rules, reports risky permissions) |
+| `GET /api/sweeps`, `GET /api/audits` | → every retained report id, oldest first, so a UI can follow sweeps another client (Grok Bot) started |
+| `POST /api/agent` | `{target: "naive" \| "protected", message}` → `Run`: a new message to the agent on its swept session |
+| `GET /api/rules` | → `{rules}`: built-ins, then learned rules with their vetting result |
+| `POST /api/rules/:id` | `{action: "approve" \| "reject"}` → `Rule` |
 | `POST /api/demo` | `{action: "reset"}` → `{ok}`: clears state, purges this session's vault items |
 
 **Rules for the page:**
