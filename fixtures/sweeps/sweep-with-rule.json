@@ -143,9 +143,15 @@
       "id": "rule_1",
       "kind": "api_key",
       "pattern": "\"NAUGHTY_LIST_API_KEY\":\\s*\"([^\"]+)\"",
-      "example": "{\"NAUGHTY_LIST_API_KEY\": \"mk_EXAMPLEexample00\"}",
+      "example": "\"NAUGHTY_LIST_API_KEY\": \"xx_XXXXXXXxxxxxxx00\"",
       "status": "proposed",
-      "proposedBy": "sweeper"
+      "proposedBy": "sweeper",
+      "learnedFrom": {
+        "sweepId": "sweep_fixture3",
+        "at": "2026-12-12T21:46:46.500Z",
+        "source": "sweeper"
+      },
+      "hits": 0
     }
   ],
   "coverage": {

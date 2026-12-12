@@ -221,6 +221,9 @@ export const ScanResponse = z.object({
     error: z.string().optional(), // what failed, never a value
     failedFlags: z.number().int().nonnegative(), // sweeper flags rejected by validation (nothing sealed for them)
   }),
+  // api@4: which vault sealed the findings, named as in Run.providers and SweepReport.providers ("fixture" = the
+  // in-memory stand-in), so the UI can tell 1Password from the stand-in.
+  providers: z.object({ vault: z.enum(["1password", "fixture"]) }),
 });
 export type ScanResponse = z.infer<typeof ScanResponse>;
 

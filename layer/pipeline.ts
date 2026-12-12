@@ -219,7 +219,10 @@ export function createLayer(deps: LayerDeps) {
       scans.delete(oldest);
       if (st.refs.size) await purgeScan(oldest);
     }
-    return { scanId, findings, proposed, events: events.map((e, i) => ({ seq: i + 1, ...e })), inputs, sweeper: status };
+    return {
+      scanId, findings, proposed, events: events.map((e, i) => ({ seq: i + 1, ...e })), inputs, sweeper: status,
+      providers: { vault: deps.providers.vault }, // api@4
+    };
   }
   async function run(req: RunRequest, opts: RunOptions = {}): Promise<Run> {
     const common = { canaries: opts.canaries ?? [], message: opts.message, known: [...(opts.canaries ?? []), ...(opts.known ?? [])] };

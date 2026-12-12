@@ -1,13 +1,18 @@
-// api@3: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
+// api@4: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
 // the sweeper over what they missed.
 import { DemoResponse, Run, ScanResponse, type SweepYield } from "shared/schema";
 import { describe, expect, it } from "vitest";
 import type { Sweeper } from "../../layer/sweep";
 import { logLines } from "../../server/log";
 import { demoPrompt, makeCanaries } from "../../server/canary";
+import { createFixtureModel } from "../../targets/fixture-model";
+import { createFixtureTools } from "../../tools/fixture";
+import { createFixtureVault } from "../../layer/vault/fixture";
+import { createLayer } from "../../layer/pipeline";
+import { createRules } from "../../layer/rules";
 import { harness } from "../harness";
 
-describe("api@3", () => {
+describe("api@4", () => {
   it("POST /api/scan → {scanId, findings, proposed}", async () => {
     const h = harness();
     const r = await h.call("POST", "/api/scan", { prompt: demoPrompt(makeCanaries()) });
@@ -66,7 +71,7 @@ const scripted = (ys: (text: string) => SweepYield[], fail = false): Sweeper => 
   },
 });
 
-describe("api@3 scan: rules, then the sweeper", () => {
+describe("api@4 scan: rules, then the sweeper", () => {
   it("rule-only prompt: every finding is a rule's, sealed in order, sweeper ok", async () => {
     const h = harness();
     const c = fresh();
@@ -77,6 +82,22 @@ describe("api@3 scan: rules, then the sweeper", () => {
     expect(r.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
     expect(h.vault.ops.seal).toBe(2);
     expect(r.proposed.map((p) => p.allow)).toEqual([["deploy.api_key"], ["checkout.card"]]);
+  });
+
+  it("api@4: the scan names the vault provider that sealed its findings, as Run.providers does", async () => {
+    const h = harness();
+    const c = fresh();
+    const r = ScanResponse.parse((await h.call("POST", "/api/scan", { prompt: `deploy with ${c.token}` })).json);
+    expect(r.providers).toEqual({ vault: "fixture" });
+    const run = Run.parse(await h.protectedRun(r.scanId, r.proposed));
+    expect(r.providers.vault).toBe(run.providers.vault);
+    // A layer configured for 1Password reports it (the vault object here is still the in-memory one: no live call).
+    const rules = createRules({ timing: false });
+    const live = createLayer({
+      detect: async (t) => rules.detect(t), vault: createFixtureVault(), model: createFixtureModel(),
+      tools: createFixtureTools().tools, providers: { model: "fixture", vault: "1password" }, rules,
+    });
+    expect(ScanResponse.parse(await live.scan(`deploy with ${fresh().token}`)).providers).toEqual({ vault: "1password" });
   });
 
   it("sweeper-only: the wifi password is caught by the sweeper, sealed, and the model sees only its ref", async () => {

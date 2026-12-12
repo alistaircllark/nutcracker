@@ -88,5 +88,8 @@
     "provider": "fixture",
     "status": "ok",
     "failedFlags": 0
+  },
+  "providers": {
+    "vault": "fixture"
   }
 }
