@@ -37,7 +37,7 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@3: shared/schema.ts → everyone
+### types@4: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -47,7 +47,8 @@ type SecretKind = "api_key" | "card" | "password" | "token" | "pii" | "other";
 type Finding = { id: string; kind: SecretKind; label: string;   // label: "Vercel token", never the value
   start: number; end: number; source: "pattern" | "grok"; confidence: number };
 type Ref = string;                                  // "[[secret:token_1]]": the only form a model ever sees
-type Policy = { ref: Ref; kind: SecretKind; label: string; allowTools: string[] };
+type Policy = { ref: Ref; kind: SecretKind; label: string;
+  allow: string[] };                                // tool.param pairs, e.g. ["deploy.api_key"]; a ref in any other param is denied
 type EventKind = "detect" | "seal" | "forward" | "model_call" | "tool_call"
   | "resolve" | "deny" | "scrub" | "egress" | "result";
 type TraceEvent = { seq: number; kind: EventKind; summary: string; ref?: Ref; tool?: string };
@@ -96,14 +97,14 @@ type SweepReport = {
 - **Call:** `MemorySource = { id: string; list(): Promise<MemoryItem[]>; rewrite(itemId: string, text: string): Promise<void> }`. Built-in: the target agent's history, memory store and tool-output log. A file-backed source (a JSON or JSONL transcript) is the path to "any agent".
 - **Check:** `npx vitest run tests/contract/memory.test.ts` (list, rewrite, re-list shows the ref)
 
-### sweep@1: web → server → sweeper
+### sweep@2: web → server → sweeper
 
-- **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. The server validates every flag's span, seals it, rewrites the item, and re-runs the rules over the result.
+- **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. **Order:** the server runs the rules first and seals their hits, so the sweeper only ever reads text the rules missed (rule hits are already refs). **Positions:** Grok never sees or returns character offsets. Each item is shown as numbered tokens (`sweeper/tokens.ts`: `[itemId] 0:the 1:wifi 2:is 3:reindeer42`) and Grok answers `{item_id, from_token, to_token, kind, label, reason}`; code maps the range to the exact `start`/`end` (`spanFromTokens`), and an invalid range is dropped as `failed`. The server then validates the span, seals it, rewrites the item, and re-runs the rules over the result.
 - **Check:** `npx vitest run tests/contract/sweep.test.ts` (fixture sweeper on the labeled set: planted canaries flagged, `leftAfter` = 0)
 
-### rules@1: sweeper and humans → the layer
+### rules@2: sweeper and humans → the layer
 
-- **Call:** `rules.list(): Rule[]`, `rules.approve(id)`, `rules.reject(id)`; `POST /api/rules/:id {action: "approve" | "reject"}` → `Rule`. Only approved rules run in the layer. A proposed rule must match its example and must not match the clean samples in `evals/clean/`, or it's rejected automatically.
+- **Call:** `rules.list(): Rule[]`, `rules.approve(id)`, `rules.reject(id)`; `POST /api/rules/:id {action: "approve" | "reject"}` → `Rule`. Only approved rules run in the layer. A proposed rule is rejected automatically unless it (1) matches its example, (2) matches a freshly generated value of its kind (so it generalizes, not just memorizes), (3) matches nothing in `evals/clean/dev.json`, and (4) contains no sealed or flagged value (a rule must never carry a secret). `evals/clean/test.json` is held out: it's used only to measure false positives, never to accept or reject a rule.
 - **Check:** `npx vitest run tests/contract/rules.test.ts`
 
 ### audit@1: web → server → auditor
@@ -141,7 +142,7 @@ type SweepReport = {
 ### fixtures@2: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** covered by `types@3`.
+- **Check:** covered by `types@4`.
 
 ## Check
 

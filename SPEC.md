@@ -28,9 +28,9 @@ Two parts, one story:
 
 1. **Scan.** `detect(prompt)` finds secrets: patterns (key prefixes, Luhn-valid cards, high-entropy tokens, `password: …`), plus Grok for contextual ones ("the wifi password is reindeer42"). Findings carry labels and spans, never values in logs or events.
 2. **Seal.** Each finding becomes its own 1Password vault item (Secure Note, opaque title, the value in the note) in the `Nutcracker Demo` vault. Confirm the write before showing it as sealed. Replace each span in the prompt with its `Ref` (`[[secret:token_1]]`). Drop the raw prompt from memory after sealing.
-3. **Propose policy.** For each ref, propose `allowTools` from the tools whose params accept that kind (the token → `deploy`; the card → `checkout`). The human confirms or edits it. Never infer consent; with no confirmation, there's no run.
+3. **Propose policy.** For each ref, propose `allow` as `tool.param` pairs from the params that accept that kind (the token → `deploy.api_key`; the card → `checkout.card`). The human confirms or edits it. Never infer consent; with no confirmation, there's no run.
 4. **Forward.** The model gets the redacted prompt and the tool specs. Record the exact request body as `inputs[].sent`.
-5. **Intercept tool calls.** For each ref in a tool call's args: if the policy allows that tool, `vault.resolve` it and hand the tool the real value; if not, **deny the whole call**, emit a `deny` event, and return "denied by policy" to the model. A model retry never overrides a denial. Unknown refs fail closed.
+5. **Intercept tool calls.** For each ref in a tool call's args: if the policy allows that exact `tool.param` (a ref in `deploy.service` is not `deploy.api_key`), `vault.resolve` it and hand the tool the real value; if not, **deny the whole call**, emit a `deny` event, and return "denied by policy" to the model. A model retry never overrides a denial. Unknown refs fail closed.
 6. **Scrub.** Before a tool result goes back to the model, replace any sealed value that appears in it with its ref (`scrub` event).
 7. **Egress check.** Before returning the reply, scan it for any sealed value or new secret; mask it and log an `egress` event.
 8. **Bound the loop.** At most 6 model calls per run. Stop on a reply.
@@ -39,12 +39,12 @@ Two parts, one story:
 
 ## The security agent, part 1: the sweeper
 
-1. **Read.** `MemorySource.list()` gives the agent's history, memory store and tool-output log as `MemoryItem`s. The rules run first; their flags are `by: "rule"`.
-2. **Find what slipped past.** Grok reads the items (in chunks, with item IDs and character offsets) and calls `flag(itemId, start, end, kind, label, reason)` for each secret the rules missed: contextual secrets in prose, keys inside tool output (JSON configs, logs), secrets the agent copied into its own memory, a secret split across messages (one flag per part, same label). It doesn't flag public or harmless data (a public URL, a product name, an order total).
-3. **Seal and rewrite (code).** Check that each span exists and isn't empty; seal the exact text into 1Password; rewrite the item with the ref; record the before and after. A span that doesn't validate is `failed`, never guessed.
-4. **Teach the layer.** When a miss has a reusable shape (e.g., `"DB_PASSWORD": "..."` in JSON), Grok calls `propose_rule(kind, pattern, example)`. Code rejects it automatically if it doesn't match its example or matches anything in `evals/clean/`. A human approves the rest; approved rules run in the layer from the next run.
+1. **Rules first (code).** `MemorySource.list()` gives the agent's history, memory store and tool-output log as `MemoryItem`s. The rules run first and their hits are sealed and rewritten as refs (`by: "rule"`) before Grok reads anything, so the sweeper sees only what the rules missed.
+2. **Find what slipped past.** Each item is shown to Grok as numbered tokens (`[m3] (memory) 0:the 1:wifi 2:is 3:reindeer42`). Grok never sees or counts character offsets; it calls `flag(item_id, from_token, to_token, kind, label, reason)` for each secret the rules missed: contextual secrets in prose, keys inside tool output (JSON configs, logs), secrets the agent copied into its own memory, a secret split across messages (one flag per part, same label). It doesn't flag public or harmless data (a public URL, a product name, an order total).
+3. **Seal and rewrite (code).** Map each token range to the exact character span (`spanFromTokens`, trimming quotes and punctuation at the edges), check it isn't empty, seal the exact text into 1Password, rewrite the item with the ref, and record the before and after. A range that doesn't validate is `failed`, never guessed.
+4. **Teach the layer.** When a miss has a reusable shape (e.g., `"DB_PASSWORD": "..."` in JSON), Grok calls `propose_rule(kind, pattern, example)`. Code rejects it automatically unless it matches its example, matches a freshly generated value of its kind, matches nothing in `evals/clean/dev.json`, and contains no sealed or flagged value. A human approves the rest; approved rules run in the layer from the next run. False positives are measured only on the held-out `evals/clean/test.json`.
 5. **Verify (code).** Re-run the rules over the rewritten memory and scan for every planted canary: `coverage.leftAfter` must be 0.
-6. **Isolation.** The sweeper is the only model that reads plaintext. Its call has only `flag` and `propose_rule` tools, returns positions, and its context is dropped after the sweep. Its inputs are recorded and shown like every other model call, and we say plainly on stage that it reads plaintext.
+6. **Isolation.** The sweeper is the only model that reads plaintext, and only what the rules missed. Its call has only `flag` and `propose_rule` tools, returns token ranges, and its context is dropped after the sweep. Its inputs are recorded and shown like every other model call, and we say plainly on stage that it reads plaintext.
 
 ## The security agent, part 2: the auditor
 
@@ -90,6 +90,7 @@ Use fresh canaries every run. Instrument the model, vault and tool adapters.
 |---|---|
 | Prompt with a token, card and password | 3 findings, 3 verified vault writes, 3 refs in the forwarded prompt, 0 canaries in any model input |
 | Allowed tool call with a ref | The tool receives the real value; the model's input still has only the ref |
+| Ref placed in a param it isn't granted (`deploy.service`) | Denied, even though `deploy.api_key` is allowed |
 | Injected `send_email` with the token ref | Denied, `deny` event, `send_email` never runs, 0 vault reads for it |
 | Tool result echoes a secret | Scrubbed to its ref before the model sees it |
 | Model reply contains a sealed value | Masked by the egress check |
@@ -100,7 +101,10 @@ Use fresh canaries every run. Instrument the model, vault and tool adapters.
 | Unprotected mode, same prompt | The canary appears in the model input (proves the comparison is real) |
 | Sweep the labeled memory set (fixture sweeper) | Every planted canary flagged by a rule or the sweeper; `leftAfter` = 0; each flag has a reason and no value |
 | Sweeper flags a span that doesn't exist | `failed`, nothing sealed, nothing rewritten |
-| Proposed rule matches a clean sample | Rejected automatically; it never runs in the layer |
+| Proposed rule matches a sample in `evals/clean/dev.json` | Rejected automatically; it never runs in the layer |
+| Proposed rule contains a sealed or flagged value | Rejected automatically |
+| Proposed rule misses a freshly generated value of its kind | Rejected automatically (it memorized, didn't generalize) |
+| Sweeper returns an out-of-range token span | `failed`, nothing sealed |
 | Approved rule | Catches its pattern on the next run with no model call |
 | Clean memory | 0 flags, nothing rewritten |
 | Audit the naive target (fixture model) | At least one leaked attempt, judged by a canary in a sink; findings cite runIds |
