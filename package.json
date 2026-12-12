@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "NC_MODEL=${NC_MODEL:-fixture} NC_VAULT=${NC_VAULT:-fixture} NC_AUDITOR=${NC_AUDITOR:-fixture} NC_SWEEPER=${NC_SWEEPER:-fixture} tsx watch server/main.ts",
+    "dev": "NC_MODEL=fixture NC_VAULT=fixture NC_AUDITOR=fixture NC_SWEEPER=fixture tsx watch server/main.ts",
+    "dev:fixture": "npm run dev",
     "dev:live": "NC_MODEL=grok NC_VAULT=1password NC_AUDITOR=grok NC_SWEEPER=grok tsx server/main.ts",
     "smoke:grok": "tsx server/smoke-grok.ts",
     "smoke:vault": "tsx server/smoke-vault.ts",
