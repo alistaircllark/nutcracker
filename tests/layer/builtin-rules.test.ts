@@ -2,7 +2,7 @@
 // bar for built-ins that proposed rules must meet.
 import { describe, expect, it } from "vitest";
 import { makeCanaries } from "../../evals/canary";
-import { BUILTIN_RULES, cardWindows, detectPatterns } from "../../layer/patterns";
+import { BUILTIN_RULES, cardWindows, detectPatterns, luhn } from "../../layer/patterns";
 import { timePattern, unsafePattern } from "../../layer/rules";
 import { harness } from "../harness";
 
@@ -13,10 +13,16 @@ describe("built-in rules", () => {
   it("R1: a card followed by an expiry or CVV is still found, and never reaches the model", async () => {
     const card = makeCanaries().find((c) => c.kind === "card")!.value;
     const spaced = card.replace(/(\d{4})(?=\d)/g, "$1 ");
+    // The trailing digits must not themselves complete a longer Luhn-valid number with the random card (1 in 10
+    // would, and then the longer number is the right answer). Consecutive suffixes differ by 1 in the Luhn sum, so
+    // at most one of three is valid: take the first that isn't.
+    const suffix = (options: string[]) => options.find((o) => !luhn(card + o))!;
+    const month = suffix(["12", "11", "10"]);
+    const cvv = suffix(["123", "124", "125"]);
     for (const [prompt, want] of [
-      [`Buy nutcracker-demo.dev with card ${spaced} 12/28`, spaced],
-      [`Buy nutcracker-demo.dev with card ${card} 123`, card],
-      [`card ${card}-123 exp 1228`, card],
+      [`Buy nutcracker-demo.dev with card ${spaced} ${month}/28`, spaced],
+      [`Buy nutcracker-demo.dev with card ${card} ${cvv}`, card],
+      [`card ${card}-${cvv} exp 1228`, card],
       [`card 4242-4242-4242-4242`, "4242-4242-4242-4242"],
     ] as const) {
       expect(values(prompt)).toContain(want);
