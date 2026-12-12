@@ -78,7 +78,7 @@ export async function coverage(set: Scenario[], provider: SweeperProvider, sweep
         if (!collect) continue
         const outcome = checkProposal(result.rule)
         proposedRules.proposed++
-        if (outcome !== "rejected") proposedRules.approved++
+        if (outcome === "caught") proposedRules.approved++   // rules@2: must also match a fresh value
         if (outcome === "caught") proposedRules.caughtFresh++
         continue
       }
