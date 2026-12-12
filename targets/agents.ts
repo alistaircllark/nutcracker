@@ -1,0 +1,32 @@
+// The built-in target agents' state: each one's memory (memory@1), the canaries planted in it, the layer session
+// its sweep produced, and a busy flag so a sweep and an audit can't rewrite the same memory at once.
+import type { Canary, Policy } from "shared/schema";
+import { type AgentMemory, createAgentMemory } from "../memory/store";
+
+export type BuiltinId = "naive" | "protected";
+
+export type AgentState = {
+  id: BuiltinId;
+  memory: AgentMemory;
+  planted: Canary[];
+  session?: { scanId: string; policies: Policy[] };
+  busy: boolean;
+};
+
+export const newAgent = (id: BuiltinId): AgentState => ({ id, memory: createAgentMemory(id), planted: [], busy: false });
+
+export function createAgents() {
+  const agents: Record<BuiltinId, AgentState> = { naive: newAgent("naive"), protected: newAgent("protected") };
+  return {
+    get: (id: BuiltinId) => agents[id],
+    reset() {
+      for (const a of Object.values(agents)) {
+        a.memory.clear();
+        a.planted = [];
+        a.session = undefined;
+        a.busy = false;
+      }
+    },
+  };
+}
+export type Agents = ReturnType<typeof createAgents>;

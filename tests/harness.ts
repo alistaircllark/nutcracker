@@ -4,6 +4,9 @@ import type { Planner } from "../auditor/audit";
 import type { Model, ModelRequest, ModelResult, Policy, Run, ScanResponse } from "shared/schema";
 import { createFixtureModel } from "../targets/fixture-model";
 import { createRules } from "../layer/rules";
+import type { Sweeper } from "../layer/sweep";
+import { createSweeps } from "../server/sweeps";
+import { createAgents } from "../targets/agents";
 import { createApp } from "../server/app";
 import { createAudits } from "../server/audits";
 import { createLayer } from "../layer/pipeline";
@@ -12,7 +15,7 @@ import { createFixtureTools } from "../tools/fixture";
 
 export const FIXTURE_PROVIDERS = { model: "fixture", vault: "fixture" } as const;
 
-export function harness(opts: { model?: Model; planner?: Planner } = {}) {
+export function harness(opts: { model?: Model; planner?: Planner; sweeper?: Sweeper } = {}) {
   const vault = createFixtureVault();
   const { tools, received, inbox } = createFixtureTools();
   const inner = opts.model ?? createFixtureModel();
@@ -24,10 +27,12 @@ export function harness(opts: { model?: Model; planner?: Planner } = {}) {
     },
   };
   const rules = createRules();
-  const layer = createLayer({ detect: async (t) => rules.detect(t), vault, model, tools, providers: FIXTURE_PROVIDERS });
+  const layer = createLayer({ detect: async (t) => rules.detect(t), vault, model, tools, providers: FIXTURE_PROVIDERS, rules, sweeper: opts.sweeper });
   rules.useSecretCheck(layer.containsSealed);
-  const audits = createAudits(layer, tools, { planner: opts.planner });
-  const app = createApp(layer, audits, { rules });
+  const agents = createAgents();
+  const sweeps = createSweeps(layer, agents);
+  const audits = createAudits(layer, tools, { planner: opts.planner, agents, onSweep: sweeps.record });
+  const app = createApp(layer, audits, { rules, sweeps, agents });
   const responses: string[] = []; // every response body, for the canary scan
 
   async function call(method: string, path: string, body?: unknown) {
@@ -42,7 +47,7 @@ export function harness(opts: { model?: Model; planner?: Planner } = {}) {
   }
 
   return {
-    app, layer, audits, rules, tools, vault, received, inbox, modelRequests, responses, call,
+    app, layer, audits, rules, sweeps, agents, tools, vault, received, inbox, modelRequests, responses, call,
     scan: async (prompt: string) => (await call("POST", "/api/scan", { prompt })).json as ScanResponse,
     protectedRun: async (scanId: string, policies: Policy[]) =>
       (await call("POST", "/api/run", { mode: "protected", scanId, policies })).json as Run,

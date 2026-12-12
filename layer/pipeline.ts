@@ -9,6 +9,8 @@ import {
 import { log } from "../server/log";
 import { SealedSet } from "./sealed";
 import type { Vault } from "./vault/types";
+import type { RulesEngine } from "./rules";
+import { emptyReport, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
 
 /**
  * Internal options used by targets (target@1), not part of api@1.
@@ -26,6 +28,8 @@ export type LayerDeps = {
   tools: Tools;
   providers: Providers;
   maxModelCalls?: number; // SPEC: at most 6 per run
+  rules?: RulesEngine; // rules@2: vets the sweeper's proposed rules
+  sweeper?: Sweeper; // sweep@2: alistair's sweep(), Grok or fixture (the report always says which)
   id?: (prefix: string) => string;
 };
 
@@ -303,13 +307,49 @@ export function createLayer(deps: LayerDeps) {
     log("reset", { scans: ids.length, purged });
   }
 
+  /**
+   * Turns secrets sealed elsewhere (a sweep) into a layer session, so a protected run can resolve their refs and
+   * scrub their values. The values go into the keyed matcher and are then dropped.
+   */
+  function adopt(input: { scanId: string; text: string; secrets: SealedSecret[]; findings: Finding[] }): { scanId: string } {
+    const refs = new Map<Ref, Sealed>();
+    const sealed = new SealedSet();
+    for (const sec of input.secrets) {
+      refs.set(sec.ref, { itemId: sec.itemId, kind: sec.kind, label: sec.label });
+      sealed.add(sec.ref, sec.value);
+    }
+    const proposed: Policy[] = [...refs].map(([ref, sec]) => ({
+      ref, kind: sec.kind, label: sec.label,
+      allow: toolSpecs().flatMap((t) => t.params.filter((p) => p.accepts?.includes(sec.kind)).map((p) => `${t.name}.${p.name}`)),
+    }));
+    const events: Ev[] = [
+      { kind: "detect", summary: `Swept memory: ${refs.size} secret(s) sealed by rules and the sweeper` },
+      ...[...refs].map(([ref, sec]) => ({ kind: "seal" as const, ref, summary: `Sealed ${sec.label} in 1Password (write confirmed)` })),
+    ];
+    scans.set(input.scanId, { scanId: input.scanId, findings: input.findings, refs, sealed, redacted: input.text, proposed, events });
+    return { scanId: input.scanId };
+  }
+
+  /** Runs sweep@2's code side over a memory source (layer/sweep.ts) with this layer's vault, rules and sweeper. */
+  async function sweep(run: SweepRun) {
+    const sweeper = deps.sweeper ?? { provider: "fixture" as const, run: (await import("../sweeper/sweep")).sweep };
+    return sweepMemory({ vault: deps.vault, vaultProvider: deps.providers.vault, detect: deps.detect, rules: deps.rules, sweeper, adopt }, run);
+  }
+
+  /** A fresh "running" report, so a caller can poll it while the sweep runs. */
+  const newSweepReport = (sweepId: string, target: string) =>
+    emptyReport(sweepId, target, { sweeper: deps.sweeper?.provider ?? "fixture", vault: deps.providers.vault });
+
+  /** The proposed least-privilege policies of a session (a scan or an adopted sweep). */
+  const sessionPolicies = (scanId: string): Policy[] | undefined => scans.get(scanId)?.proposed.map((p) => ({ ...p, allow: [...p.allow] }));
+
   /** Whether text contains any value sealed in this layer's sessions (keyed hashes; no plaintext kept). */
   function containsSealed(text: string): boolean {
     for (const s of scans.values()) if (s.sealed.find(text).length) return true;
     return false;
   }
 
-  return { scan, run, reset, containsSealed, getRun: (runId: string) => runs.get(runId) };
+  return { scan, run, reset, containsSealed, adopt, sweep, newSweepReport, sessionPolicies, getRun: (runId: string) => runs.get(runId) };
 }
 
 export type Layer = ReturnType<typeof createLayer>;

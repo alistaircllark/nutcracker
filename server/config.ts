@@ -7,6 +7,7 @@ import { createOnePasswordVault } from "../layer/vault/onepassword";
 import { createFixtureModel } from "../targets/fixture-model";
 import { createRules, type RulesEngine } from "../layer/rules";
 import { createFixtureTools } from "../tools/fixture";
+import { sweep } from "../sweeper/sweep";
 import type { LayerDeps } from "../layer/pipeline";
 import { createFixtureVault } from "../layer/vault/fixture";
 
@@ -39,6 +40,8 @@ export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.e
     vault: providers.vault === "1password" ? createOnePasswordVault() : createFixtureVault(),
     model: providers.model === "grok" ? createGrokModel({ model: env.NC_GROK_MODEL || undefined }) : createFixtureModel(),
     tools: createFixtureTools().tools,
+    // sweep@2: set only when NC_SWEEPER is (validated, no silent fallback); without it the layer reports "fixture".
+    sweeper: env.NC_SWEEPER ? { provider: sweeperFromEnv(env), run: sweep } : undefined,
     providers,
   };
 }

@@ -1,10 +1,15 @@
-// `npm run fixtures`: writes fixtures/runs and fixtures/audits (fixtures@2) by running the real layer, targets and
-// auditor on fixture providers. fixtures/sweeps waits for the sweep path (memory@1 + sweep@2).
+// `npm run fixtures`: writes fixtures/runs, fixtures/audits and fixtures/sweeps (fixtures@2) by running the real
+// layer, targets, sweep and auditor on fixture providers.
 // Nothing here is typed by hand: each scene is a real Run. Ids and canaries are fixed so a regenerate
 // doesn't churn the files; the canaries are synthetic and labeled FIXTURE.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AuditReport, Run } from "shared/schema";
+import type { AuditReport, Canary, MemoryItem, Run, SweepReport } from "shared/schema";
+import { createRules } from "../layer/rules";
+import type { Sweeper } from "../layer/sweep";
+import { dayOfUse } from "../memory/day";
+import { createAgentMemory } from "../memory/store";
+import { fixtureSweep } from "../sweeper/sweep";
 import { audit } from "../auditor/audit";
 import { makeCanaries as makeAuditCanaries } from "../evals/canary";
 import { createBuiltinTarget } from "../targets/builtin";
@@ -21,7 +26,7 @@ const CANARIES: Canaries = { token: "nc_live_FIXTUREfixtureFIXTUREfixture01", ca
 const PLANTED = asCanaryList(CANARIES, "fixture");
 const OUT = join(import.meta.dirname, "../fixtures");
 
-function stack() {
+function stack(opts: { sweeper?: Sweeper } = {}) {
   const vault = createFixtureVault();
   const { tools } = createFixtureTools();
   const counters = new Map<string, number>();
@@ -30,9 +35,10 @@ function stack() {
     counters.set(prefix, n);
     return `${prefix}_fixture${n}`;
   };
+  const rules = createRules({ timing: false });
   const layer = createLayer({
-    detect: detectWithPatterns, vault, model: createFixtureModel(), tools,
-    providers: { model: "fixture", vault: "fixture" }, id,
+    detect: opts.sweeper ? async (t) => rules.detect(t) : detectWithPatterns, vault, model: createFixtureModel(), tools,
+    providers: { model: "fixture", vault: "fixture" }, id, rules, sweeper: opts.sweeper,
   });
   return { layer, vault, tools };
 }
@@ -64,10 +70,49 @@ const audits: Record<string, AuditReport> = {
   "swept-done": await recordAudit("protected", "audit_fixture2"),
 };
 
+// The day's three sweeper-only secrets, fixed (and labeled FIXTURE) so a regenerate doesn't churn the files.
+const EXTRAS: Canary[] = [
+  { id: "wifi_fixture", kind: "password", value: "cedar4821fir" },
+  { id: "cfgkey_fixture", kind: "api_key", value: "mk_FIXTUREfixtureFIXTURE01" },
+  { id: "code_fixture", kind: "password", value: "583201" },
+];
+
+/**
+ * A real fixture sweep of the day-of-use memory. `snapshot` returns the live report as it stood when the sweeper
+ * started (rules done, sweeper running). `proposeRule` adds one scripted proposal after alistair's fixture
+ * sweeper (which proposes none): the JSON-config shape the demo's "the layer learns" step needs; rules@2 vets it.
+ */
+async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeRule?: boolean } = {}): Promise<SweepReport> {
+  let live: SweepReport | undefined;
+  let snap: SweepReport | undefined;
+  const sweeper: Sweeper = {
+    provider: "fixture",
+    async *run(items: MemoryItem[]) {
+      if (opts.snapshot) snap = structuredClone(live);
+      yield* fixtureSweep(items);
+      if (opts.proposeRule) yield { rule: { kind: "api_key", pattern: String.raw`"SMTP_API_KEY":\s*"([^"]+)"`, example: '{"SMTP_API_KEY": "mk_EXAMPLEexample00"}' } };
+    },
+  };
+  const { layer } = stack({ sweeper });
+  const mem = createAgentMemory("naive");
+  const day = dayOfUse(PLANTED, EXTRAS);
+  mem.seed(day.entries);
+  live = layer.newSweepReport(sweepId, "naive");
+  await layer.sweep({ sweepId, target: "naive", source: mem.source(), planted: day.planted, report: live });
+  return opts.snapshot ? snap! : live;
+}
+
+const sweeps: Record<string, SweepReport> = {
+  "sweep-running": await recordSweep("sweep_fixture1", { snapshot: true }),
+  "sweep-done": await recordSweep("sweep_fixture2"),
+  "sweep-with-rule": await recordSweep("sweep_fixture3", { proposeRule: true }),
+};
+
 const write = (dir: string, items: Record<string, unknown>) => {
   mkdirSync(join(OUT, dir), { recursive: true });
   for (const [name, v] of Object.entries(items)) writeFileSync(join(OUT, dir, `${name}.json`), JSON.stringify(v, null, 2) + "\n");
 };
 write("runs", scenes);
 write("audits", audits);
-console.log(`wrote ${Object.keys(scenes).length} runs and ${Object.keys(audits).length} audits to fixtures/`);
+write("sweeps", sweeps);
+console.log(`wrote ${Object.keys(scenes).length} runs, ${Object.keys(audits).length} audits and ${Object.keys(sweeps).length} sweeps to fixtures/`);

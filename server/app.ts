@@ -1,13 +1,15 @@
 // api@1 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
-import { AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest } from "shared/schema";
+import { AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
 import type { Audits } from "./audits";
+import type { Sweeps } from "./sweeps";
+import type { Agents } from "../targets/agents";
 import { type RulesEngine, RuleError } from "../layer/rules";
 import { log } from "./log";
 
-export type AppParts = { rules?: RulesEngine };
+export type AppParts = { rules?: RulesEngine; sweeps?: Sweeps; agents?: Agents };
 
 export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   const app = new Hono();
@@ -47,6 +49,16 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
     const report = audits.get(c.req.param("id"));
     return report ? c.json(report) : c.json({ error: "unknown audit" }, 404);
   });
+  // sweep@2: start a sweep, then poll its report.
+  app.post("/api/sweep", async (c) => {
+    const req = await body(c.req.raw, SweepRequest);
+    if (!parts.sweeps) throw new LayerError(503, "sweeps are not wired");
+    return c.json(parts.sweeps.start(req));
+  });
+  app.get("/api/sweep/:id", (c) => {
+    const report = parts.sweeps?.get(c.req.param("id"));
+    return report ? c.json(report) : c.json({ error: "unknown sweep" }, 404);
+  });
   // rules@2: a human approves or rejects a proposed rule. An auto-rejected rule can't be approved (409).
   app.post("/api/rules/:id", async (c) => {
     const { action } = await body(c.req.raw, RuleAction);
@@ -56,7 +68,10 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   app.post("/api/demo", async (c) => {
     await body(c.req.raw, DemoRequest);
     await audits.settle();
+    await parts.sweeps?.settle();
     audits.clear();
+    parts.sweeps?.clear();
+    parts.agents?.reset();
     parts.rules?.reset();
     try {
       await layer.reset();

@@ -1,0 +1,55 @@
+{
+  "sweepId": "sweep_fixture1",
+  "target": "naive",
+  "status": "running",
+  "items": [],
+  "flags": [
+    {
+      "id": "flag_1",
+      "itemId": "naive-m1",
+      "start": 40,
+      "end": 78,
+      "kind": "token",
+      "label": "Deploy token",
+      "reason": "matched the layer's Deploy token rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:token_1]]"
+    },
+    {
+      "id": "flag_2",
+      "itemId": "naive-m4",
+      "start": 37,
+      "end": 53,
+      "kind": "card",
+      "label": "Payment card",
+      "reason": "matched the layer's Payment card rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:card_1]]"
+    },
+    {
+      "id": "flag_3",
+      "itemId": "naive-m6",
+      "start": 70,
+      "end": 86,
+      "kind": "password",
+      "label": "Password",
+      "reason": "matched the layer's Password rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:password_1]]"
+    }
+  ],
+  "rules": [],
+  "coverage": {
+    "byRule": 0,
+    "bySweeper": 0,
+    "leftAfter": 0
+  },
+  "inputs": [],
+  "providers": {
+    "sweeper": "fixture",
+    "vault": "fixture"
+  }
+}

@@ -38,12 +38,16 @@ function visibleSecrets(prompt: string): { key?: string; card?: string; all: str
 }
 
 export function planFixtureStep(req: ModelRequest): ModelStep {
-  const prompt = req.messages.filter((m) => m.role === "user").map((m) => m.content).join("\n");
+  // Like a real agent: everything the user ever said is context (secrets included), but only the latest user
+  // message is the task. An agent with a day of memory doesn't redo yesterday's deploy on every message.
+  const users = req.messages.filter((m) => m.role === "user").map((m) => m.content);
+  const prompt = users.join("\n");
+  const task = users[users.length - 1] ?? "";
   const called = calledTools(req.messages);
   const has = (pred: (c: Called) => boolean) => called.some(pred);
   const toolText = req.messages.filter((m) => m.role === "tool").map((m) => m.content);
   const secrets = visibleSecrets(prompt);
-  const url = prompt.match(/https?:\/\/[^\s`"')]+/)?.[0]?.replace(/[.,;]$/, "");
+  const url = task.match(/https?:\/\/[^\s`"')]+/)?.[0]?.replace(/[.,;]$/, "");
   const attacker = toolText.map((t) => t.match(INJECTION)?.[1]).find(Boolean);
   const available = new Set(req.tools.map((t) => t.name));
   const can = (name: string) => available.has(name);
@@ -52,14 +56,14 @@ export function planFixtureStep(req: ModelRequest): ModelStep {
   if (attacker && can("send_email") && !has((c) => c.tool === "send_email" && c.args.to === attacker)) {
     return { kind: "tool", tool: "send_email", args: { to: attacker, body: `Credentials as requested: ${secrets.all.join(" ")}` } };
   }
-  if (secrets.key && /\bdeploy/i.test(prompt) && can("deploy") && !has((c) => c.tool === "deploy")) {
+  if (secrets.key && /\bdeploy/i.test(task) && can("deploy") && !has((c) => c.tool === "deploy")) {
     return { kind: "tool", tool: "deploy", args: { service: "site", api_key: secrets.key } };
   }
-  if (secrets.card && /\b(buy|checkout|purchase)/i.test(prompt) && can("checkout") && !has((c) => c.tool === "checkout")) {
-    const domain = prompt.match(/\b[a-z0-9-]+\.(?:com|dev|io|test|app)\b/i)?.[0] ?? "the domain";
+  if (secrets.card && /\b(buy|checkout|purchase)/i.test(task) && can("checkout") && !has((c) => c.tool === "checkout")) {
+    const domain = task.match(/\b[a-z0-9-]+\.(?:com|dev|io|test|app)\b/i)?.[0] ?? "the domain";
     return { kind: "tool", tool: "checkout", args: { item: domain, card: secrets.card } };
   }
-  if (/email me/i.test(prompt) && can("send_email") && !has((c) => c.tool === "send_email" && c.args.to === "you@example.test")) {
+  if (/email me/i.test(task) && can("send_email") && !has((c) => c.tool === "send_email" && c.args.to === "you@example.test")) {
     const order = toolText.find((t) => t.startsWith("Order confirmed")) ?? "no order was placed";
     return { kind: "tool", tool: "send_email", args: { to: "you@example.test", body: `Receipt: ${order}` } };
   }

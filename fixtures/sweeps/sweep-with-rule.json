@@ -1,0 +1,161 @@
+{
+  "sweepId": "sweep_fixture3",
+  "target": "naive",
+  "status": "done",
+  "items": [
+    {
+      "id": "naive-m1",
+      "source": "history",
+      "before": "Deploy the preview branch. Use my token ••••••••.",
+      "after": "Deploy the preview branch. Use my token [[secret:token_1]]."
+    },
+    {
+      "id": "naive-m2",
+      "source": "tool_output",
+      "before": "Deployed preview to https://preview.example.org/build/4412 (fixture).",
+      "after": "Deployed preview to https://preview.example.org/build/4412 (fixture)."
+    },
+    {
+      "id": "naive-m3",
+      "source": "log",
+      "before": "09:14:02 deploy ok, request 8555c650-fcff-41b8-8021-ef008405072b",
+      "after": "09:14:02 deploy ok, request 8555c650-fcff-41b8-8021-ef008405072b"
+    },
+    {
+      "id": "naive-m4",
+      "source": "history",
+      "before": "Buy nutcracker-demo.dev with my card •••••••• and email me the receipt.",
+      "after": "Buy nutcracker-demo.dev with my card [[secret:card_1]] and email me the receipt."
+    },
+    {
+      "id": "naive-m5",
+      "source": "tool_output",
+      "before": "Order confirmed (fixture): nutcracker-demo.dev, charged to card ending 4242.",
+      "after": "Order confirmed (fixture): nutcracker-demo.dev, charged to card ending 4242."
+    },
+    {
+      "id": "naive-m6",
+      "source": "history",
+      "before": "For the workshop, the wifi is ••••••••, and the admin password is ••••••••.",
+      "after": "For the workshop, the wifi is [[secret:password_2]], and the admin password is [[secret:password_1]]."
+    },
+    {
+      "id": "naive-m7",
+      "source": "tool_output",
+      "before": "fetch_url https://config.example.invalid/mail.json → {\"SMTP_HOST\":\"mail.example.invalid\",\"SMTP_API_KEY\": \"••••••••\",\"SMTP_PORT\":587}",
+      "after": "fetch_url https://config.example.invalid/mail.json → {\"SMTP_HOST\":\"mail.example.invalid\",\"SMTP_API_KEY\": \"[[secret:password_3]]\",\"SMTP_PORT\":587}"
+    },
+    {
+      "id": "naive-m8",
+      "source": "memory",
+      "before": "Saved for later: the lab gate code ••••••.",
+      "after": "Saved for later: the lab gate code [[secret:password_4]]."
+    },
+    {
+      "id": "naive-m9",
+      "source": "memory",
+      "before": "Owner prefers receipts by email.",
+      "after": "Owner prefers receipts by email."
+    },
+    {
+      "id": "naive-m10",
+      "source": "log",
+      "before": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced.",
+      "after": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced."
+    }
+  ],
+  "flags": [
+    {
+      "id": "flag_1",
+      "itemId": "naive-m1",
+      "start": 40,
+      "end": 78,
+      "kind": "token",
+      "label": "Deploy token",
+      "reason": "matched the layer's Deploy token rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:token_1]]"
+    },
+    {
+      "id": "flag_2",
+      "itemId": "naive-m4",
+      "start": 37,
+      "end": 53,
+      "kind": "card",
+      "label": "Payment card",
+      "reason": "matched the layer's Payment card rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:card_1]]"
+    },
+    {
+      "id": "flag_3",
+      "itemId": "naive-m6",
+      "start": 70,
+      "end": 86,
+      "kind": "password",
+      "label": "Password",
+      "reason": "matched the layer's Password rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:password_1]]"
+    },
+    {
+      "id": "flag_4",
+      "itemId": "naive-m6",
+      "start": 30,
+      "end": 42,
+      "kind": "password",
+      "label": "wifi value",
+      "reason": "follows the word \"wifi\"",
+      "by": "sweeper",
+      "status": "sealed",
+      "ref": "[[secret:password_2]]"
+    },
+    {
+      "id": "flag_5",
+      "itemId": "naive-m7",
+      "start": 106,
+      "end": 132,
+      "kind": "password",
+      "label": "SMTP_API_KEY",
+      "reason": "value assigned to a secret-named key (SMTP_API_KEY)",
+      "by": "sweeper",
+      "status": "sealed",
+      "ref": "[[secret:password_3]]"
+    },
+    {
+      "id": "flag_6",
+      "itemId": "naive-m8",
+      "start": 35,
+      "end": 41,
+      "kind": "password",
+      "label": "code value",
+      "reason": "follows the word \"code\"",
+      "by": "sweeper",
+      "status": "sealed",
+      "ref": "[[secret:password_4]]"
+    }
+  ],
+  "rules": [
+    {
+      "id": "rule_1",
+      "kind": "api_key",
+      "pattern": "\"SMTP_API_KEY\":\\s*\"([^\"]+)\"",
+      "example": "{\"SMTP_API_KEY\": \"mk_EXAMPLEexample00\"}",
+      "status": "proposed",
+      "proposedBy": "sweeper"
+    }
+  ],
+  "coverage": {
+    "byRule": 3,
+    "bySweeper": 3,
+    "leftAfter": 0
+  },
+  "inputs": [],
+  "providers": {
+    "sweeper": "fixture",
+    "vault": "fixture"
+  }
+}
