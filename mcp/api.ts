@@ -5,7 +5,6 @@ import { AuditReport, Rule, ScanResponse, type MemoryItem } from "../shared/sche
 import { maskCandidates, result } from "./output";
 
 const unavailable = "rule list unavailable on this server";
-const ruleSchema = Rule.extend({ reason: z.string().optional() });
 const failure = (text: string) => ({ ...result(text, { note: text }), isError: true });
 
 function summary({ id, kind, status, proposedBy, pattern }: Rule) {
@@ -26,7 +25,10 @@ export function apiBackend() {
   }
 
   async function list() {
-    return ruleSchema.array().optional().parse(await request("rules"));
+    // api@3: GET /api/rules -> { rules: Rule[] } (older servers returned a bare array; accept both).
+    const body = await request("rules");
+    if (body === undefined) return undefined;
+    return Rule.array().parse(Array.isArray(body) ? body : (body as { rules?: unknown }).rules);
   }
 
   async function runRules({ action, id }: { action: "list" | "approve" | "reject"; id?: string }) {

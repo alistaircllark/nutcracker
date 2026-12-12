@@ -9,6 +9,7 @@ export function evalProviders(env: NodeJS.ProcessEnv = process.env) {
 }
 
 export function createEvalTarget(id: Parameters<typeof createBuiltinTarget>[0]) {
-  const deps = depsFor(evalProviders())
+  // Evals never read the shared learned-rules file: rules approved during a demo would change "rules alone".
+  const deps = depsFor(evalProviders(), { ...process.env, NC_RULES_FILE: "off" })
   return createBuiltinTarget(id, createLayer(deps), Object.keys(deps.tools))
 }
