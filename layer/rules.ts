@@ -208,6 +208,8 @@ export function createRules(opts: {
 
   return {
     list: (): Rule[] => [...entries.values()].map((e) => ({ ...e.rule })),
+    /** Why a rule was rejected automatically (undefined if it passed vetting or is unknown). */
+    reasonOf: (id: string): string | undefined => entries.get(id)?.reason,
     get: (id: string): Rule | undefined => (entries.get(id) ? { ...entries.get(id)!.rule } : undefined),
     reason: (id: string) => entries.get(id)?.reason,
     detect,

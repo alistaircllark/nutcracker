@@ -141,9 +141,17 @@ export function createMcpTools() {
       return { id: publicId(i.id), source: i.source, text: maskCandidates(text) };
     });
     const { byRule, bySweeper } = report.coverage;
-    return result(`Sealed ${secrets.length} secrets (${byRule} by rules, ${bySweeper} by sweeper).`, {
+    // Rules Grok proposed in this sweep, already vetted by code (safety, own example, a fresh value, clean dev set,
+    // no sealed value). "proposed" = passed, waiting for a human to approve via nutcracker_rules.
+    const proposedRules = report.rules.map(r => ({
+      id: r.id, kind: r.kind, pattern: r.pattern, exampleShape: maskCandidates(r.example), status: r.status,
+      vetting: r.status === "rejected" ? `rejected automatically: ${rules.reasonOf(r.id) ?? "failed vetting"}` : "passed vetting; awaiting human approval",
+    }));
+    const waiting = proposedRules.filter(r => r.status === "proposed").length;
+    return result(`Sealed ${secrets.length} secrets (${byRule} by rules, ${bySweeper} by sweeper).` +
+      (proposedRules.length ? ` Grok proposed ${proposedRules.length} rule(s); ${waiting} passed vetting and await approval (nutcracker_rules approve <id>).` : ""), {
       sweepId: report.sweepId, providers: report.providers, secrets, items,
-      counts: { total: secrets.length, byRule, bySweeper },
+      counts: { total: secrets.length, byRule, bySweeper }, proposedRules,
       ...(source && { deletionList: [...deletions.values()] }),
     });
   }
