@@ -2,7 +2,7 @@ import { runAudits } from "./audits.ts"
 import { plannerFallbacks } from "../auditor/audit.ts"
 import { evalProviders } from "./target.ts"
 import { execFileSync } from "node:child_process"
-import { writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { coverage } from "./coverage.ts"
 import { learning } from "./learning.ts"
@@ -42,6 +42,10 @@ const results: EvalResults = {
   ...(learningResult ? { learning: learningResult } : {}),
   audits,
   plannerFallbacks,
+  // Grok sees shapes, never values, unless NC_SWEEPER_MASK=off (sweeper/mask.ts).
+  settings: { sweeperMask: process.env.NC_SWEEPER_MASK !== "off" },
+  // evals/demo-sweep.ts --write owns this field; keep the last one.
+  ...(previousDemoSweep() && { demoSweep: previousDemoSweep() }),
 }
 writeFileSync(new URL("./results.json", import.meta.url), JSON.stringify(results, null, 2) + "\n")
 console.log(JSON.stringify({
@@ -51,3 +55,9 @@ console.log(JSON.stringify({
   proposedRules,
   misses: misses.filter(m => m.labels.length),
 }, null, 2))
+
+function previousDemoSweep() {
+  const file = new URL("./results.json", import.meta.url)
+  if (!existsSync(file)) return undefined
+  try { return JSON.parse(readFileSync(file, "utf8")).demoSweep } catch { return undefined }
+}

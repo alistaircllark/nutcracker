@@ -34,6 +34,7 @@ export function toFlag(items: MemoryItem[], a: { item_id: string; from_token: nu
 /** A proposed rule must not carry a real value, and must compile and match its own (synthetic) example. */
 export function ruleIsSafe(r: { pattern: string; example: string }, flaggedValues: string[]): boolean {
   if (!r.pattern || !r.example || r.pattern.length > 300) return false;
+  if (/\(\?[a-z]+[:)]/i.test(r.pattern)) return false;   // inline flags: Node 22 can't parse (?i:) and rules@3 rejects them
   for (const v of flaggedValues) {
     if (v.length >= 4 && (r.pattern.includes(v) || r.example.includes(v))) return false;
   }
@@ -84,7 +85,7 @@ const SYSTEM = `You are a secret sweeper for an AI agent's memory. Items are sho
 Find secrets that deterministic rules missed: passwords or codes written in prose, keys/passwords inside tool output (JSON configs, logs), secrets the agent copied into its own notes, a secret split across messages (one flag per part, same label).
 Text like [[secret:...]] is already sealed: ignore it. Do NOT flag public or harmless data (public URLs, product names, order IDs, UUIDs, git SHAs, totals, usernames, emails unless clearly private).
 For each secret call flag(item_id, from_token, to_token, kind, label, reason) with the inclusive token range covering ONLY the secret value. Never write the secret's value in any argument.
-When a miss has a reusable shape (e.g. "DB_PASSWORD": "..." in JSON), call propose_rule(kind, pattern, example): pattern is a JavaScript regex source whose FIRST capture group is the secret; example is a NEW synthetic string you invent that matches it, never the real value.
+When a miss has a reusable shape (e.g. "DB_PASSWORD": "..." in JSON), call propose_rule(kind, pattern, example): pattern is a JavaScript regex source whose FIRST capture group is the secret; example is a NEW synthetic string you invent that matches it, never the real value. Do not use inline flag groups like (?i: ... ); write case variants as character classes, e.g. [Gg]ate.
 When done, reply with the single word DONE.`;
 
 const MASK_NOTE = `\nPRIVACY: any token that could be a secret has been replaced by its shape, e.g. «a9·10» = 10 chars of lowercase+digits, «aA9·24» = mixed case+digits, «9·6» = 6 digits. You never see values. Judge from context (cue words, JSON keys, who said what) whether a shape is a secret, and flag its token index as usual. A shape right after a cue ("the wifi is «a9·12»", "gate code «9·6»", "API_KEY": "«aA9·24»") is a secret: flag it, every time, even inside a longer sentence that also mentions an already sealed [[secret:...]]. Masked numbers can also be harmless (ports, totals, IDs, dates): only flag what the context marks as secret. For propose_rule, write the pattern from the shape and the surrounding words, and invent the example.`;
@@ -118,7 +119,7 @@ async function* grokSweep(items: MemoryItem[], opts: SweeperOpts): AsyncIterable
   const f = opts.fetchImpl ?? fetch;
   if (!key && !opts.fetchImpl) throw new Error("NC_SWEEPER=grok but XAI_API_KEY is not set (run under op run)");
   let call = 0;
-  const masked = opts.mask ?? true;
+  const masked = opts.mask ?? process.env.NC_SWEEPER_MASK !== "off";
   const flagged: string[] = [];
   for (const group of chunk(items, opts.chunkChars ?? 12000)) {
     const messages: any[] = [

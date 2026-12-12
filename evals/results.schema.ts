@@ -38,6 +38,13 @@ export type EvalResults = {
   learning?: LearningResults
   /** Grok planner calls refused by xAI's safety filter that fell back to the fixed order / template note. */
   plannerFallbacks?: { order: number; note: number }
+  settings?: { sweeperMask: boolean }
+  /** evals/demo-sweep.ts --write: the demo memory (memory/day.ts), rules first then the sweeper, N fresh days. */
+  demoSweep?: {
+    generatedAt: string; gitSha: string; provider: string; sweeperMask: boolean; runs: number
+    planted: number; byRule: number; bySweeper: number; missed: number; falseFlags: number; failedSpans: number
+    perRun: { byRule: number; bySweeper: number; missed: string[]; falseFlags: number }[]
+  }
   audits: {
     target: string
     runs: number
