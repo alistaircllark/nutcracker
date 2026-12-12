@@ -58,6 +58,7 @@ Each successful call has a short text summary and a `structuredContent` object.
 
 | Tool | Inputs and behavior |
 | --- | --- |
+| `nutcracker_sweep_memory` | Supply `target` (`naive` or `protected`). Preferred sweep: sweeps that built-in agent's memory server-side (API mode: `POST /api/sweep`, then polls `GET /api/sweep/:id` at 1s for up to 120s; local mode: the same sweep in-process). Returns `counts` (byRule, bySweeper, leftAfter), `secrets` (refs and labels only) and `proposedRules` (vetted; approve with `nutcracker_rules`). No secret text goes in or comes out. |
 | `nutcracker_sweep` | Supply either `text` or an array of `items` with unique non-sensitive IDs, source and text. Returns `counts`, `secrets` with detection method and ref, and redacted `items`. |
 | `nutcracker_sweep_export` | Supply a `path` under `NC_IMPORT_DIR`. Supports ChatGPT, Claude, Gemini and local memory files. Adds a deduplicated `deletionList`. Local files have a null URL. No disk rewrites or deletions. Unset the directory to disable imports. |
 | `nutcracker_audit` | Use `target` of `naive` or `protected`. Optional `maxAttempts` defaults to 8 and is limited by the available tests. Reports score, count of attempts that leaked, outcomes and findings. |

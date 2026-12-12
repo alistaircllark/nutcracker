@@ -2,6 +2,10 @@ import { serve } from "@hono/node-server";
 import { createLayer } from "../layer/pipeline";
 import { createApp } from "../server/app";
 import { createAudits } from "../server/audits";
+import { createSweeps } from "../server/sweeps";
+import { createAgents } from "../targets/agents";
+import type { Sweeper } from "../layer/sweep";
+import { fixtureSweep } from "../sweeper/sweep";
 import { depsFor } from "../server/config";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -85,13 +89,13 @@ async function data(name: string, args: object) {
   return result.structuredContent;
 }
 
-it("negotiates MCP, accepts the notification without a body and advertises four object schemas", async () => {
+it("negotiates MCP, accepts the notification without a body and advertises five object schemas", async () => {
   const { result } = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
   expect(result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "nutcracker" } });
   expect(await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).toEqual({ status: 202, body: "" });
   const tools = (await rpc("tools/list")).result.tools;
   expect(tools.map((t: { name: string }) => t.name).sort()).toEqual([
-    "nutcracker_audit", "nutcracker_rules", "nutcracker_sweep", "nutcracker_sweep_export",
+    "nutcracker_audit", "nutcracker_rules", "nutcracker_sweep", "nutcracker_sweep_export", "nutcracker_sweep_memory",
   ]);
   for (const tool of tools) expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
 });
@@ -201,6 +205,15 @@ it("vets a Grok proposal, then applies human approval and rejection across reque
   expect((await data("nutcracker_sweep", args)).counts.byRule).toBe(0);
 });
 
+it("sweeps a built-in agent's memory in-process in local mode, refs only", async () => {
+  const out = await data("nutcracker_sweep_memory", { target: "naive" });
+  expect(out.providers).toEqual({ sweeper: "fixture", vault: "fixture" });
+  expect(out.counts.total).toBeGreaterThan(0);
+  expect(out.counts.byRule).toBeGreaterThan(0);
+  for (const s of out.secrets) expect(s.ref).toMatch(/^\[\[secret:[a-z_]+_\d+\]\]$/);
+  expect(out).not.toHaveProperty("items");
+});
+
 it("rejects malformed requests and arguments without echoing them", async () => {
   expect((await post(password)).body.error.code).toBe(-32700);
   expect((await post("[]")).body.error.code).toBe(-32600);
@@ -263,13 +276,15 @@ describe("API backend", () => {
   let api: ReturnType<typeof serve>;
   afterEach(() => api?.close());
 
-  async function connect(withList: boolean) {
+  async function connect(withList: boolean, sweeper?: Sweeper) {
     server.close();
     const deps = depsFor({ model: "fixture", vault: "fixture" });
+    if (sweeper) deps.sweeper = sweeper;
     const layer = createLayer(deps);
     deps.rules.useSecretCheck(layer.containsSealed);
     const audits = createAudits(layer, deps.tools, { maxAttempts: 2 });
-    const app = createApp(layer, audits, { rules: deps.rules });
+    const agents = createAgents();
+    const app = createApp(layer, audits, { rules: deps.rules, sweeps: createSweeps(layer, agents), agents });
     // Exercise both generations of the list endpoint, independent of the installed server version.
     const requests: string[] = [];
     api = serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
@@ -287,7 +302,7 @@ describe("API backend", () => {
     vi.stubEnv("NC_MCP_BACKEND", "api");
     for (const key of ["NC_MODEL", "NC_VAULT", "NC_AUDITOR", "NC_SWEEPER"]) vi.stubEnv(key, undefined);
     await start();
-    return { rules: deps.rules, layer, requests };
+    return { rules: deps.rules, layer, requests, agents };
   }
 
   it("uses the API vault, maps refs in prompt order and handles missing rule lists", async () => {
@@ -345,6 +360,56 @@ describe("API backend", () => {
     expect((await data("nutcracker_rules", { action: "approve", id })).rule.status).toBe("approved");
     expect(rules.get(id)?.status).toBe("approved");
     expect((await data("nutcracker_sweep", { text: `Cabinet ${wifi}` })).counts.byRule).toBe(1);
+  });
+
+  it("nutcracker_sweep_memory: the sweeper proposes a door-code rule, a human approves it, the next sweep's code is a rule catch", async () => {
+    // The fixture sweeper finds the stable door code but proposes no rules; this stub also proposes one, as Grok does.
+    const learner: Sweeper = { provider: "fixture", async *run(items) {
+      yield* fixtureSweep(items);
+      if (items.some(i => /door code [0-9]{6}/.test(i.text))) {
+        yield { rule: { kind: "password", pattern: "door code ([0-9]{6})", example: "the reindeer stable door code 000000" } };
+      }
+    } };
+    const { requests, agents } = await connect(true, learner);
+    const safe = (out: unknown) => {
+      const raw = JSON.stringify(out);
+      for (const c of agents.get("naive").planted) expect(raw.includes(c.value)).toBe(false);
+      checkSafe(raw);
+    };
+    const first = await call("nutcracker_sweep_memory", { target: "naive" });
+    safe(first);
+    const out = first.result.structuredContent;
+    expect(requests.slice(0, 2)).toEqual(["POST /api/sweep", expect.stringMatching(/^GET \/api\/sweep\/sweep_/)]);
+    expect(out.providers).toEqual({ sweeper: "fixture", vault: "fixture" });
+    expect(out.counts.leftAfter).toBe(0);
+    const code = out.secrets.find((s: { caughtBy: string; ref?: string }) => s.caughtBy === "sweeper" && s.ref?.startsWith("[[secret:password_"));
+    expect(code).toBeDefined();
+    expect(out.proposedRules).toEqual([expect.objectContaining({
+      kind: "password", status: "proposed", proposedBy: "sweeper", pattern: "door code ([0-9]{6})", vetting: "passed vetting; awaiting human approval",
+    })]);
+    const id = out.proposedRules[0].id;
+    safe(await call("nutcracker_rules", { action: "list" }));
+    const approved = await call("nutcracker_rules", { action: "approve", id });
+    safe(approved);
+    expect(approved.result.structuredContent.rule.status).toBe("approved");
+
+    // A fresh day of use: a new door code, caught by the approved rule before the sweeper reads anything.
+    const second = await call("nutcracker_sweep_memory", { target: "naive" });
+    safe(second);
+    const again = second.result.structuredContent;
+    expect(again.counts.byRule).toBe(out.counts.byRule + 1);
+    expect(again.counts.bySweeper).toBe(out.counts.bySweeper - 1);
+    expect(again.secrets).toContainEqual(expect.objectContaining({ caughtBy: "rule", label: `Learned rule ${id}` }));
+    expect(again.proposedRules).toEqual([]);
+    expect(vault.ops.resolve).toBe(0);
+  });
+
+  it("nutcracker_sweep_memory reports a busy target as an error, without detail", async () => {
+    const { agents } = await connect(true);
+    agents.get("protected").busy = true;
+    const busy = await call("nutcracker_sweep_memory", { target: "protected" });
+    expect(busy.result.isError).toBe(true);
+    expect((await call("nutcracker_sweep_memory", { target: "elves" })).error.code).toBe(-32602);
   });
 
   it("polls the real API audit and omits raw attempts", async () => {

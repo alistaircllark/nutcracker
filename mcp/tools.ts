@@ -12,7 +12,7 @@ import { createSweeps } from "../server/sweeps";
 import { MemoryItem, type Rule } from "../shared/schema";
 import { loadExport, locate, type ImportedMemorySource } from "../sweeper/import";
 import { apiBackend } from "./api";
-import { maskCandidates, result } from "./output";
+import { maskCandidates, memorySweepSummary, result } from "./output";
 import { createAgents } from "../targets/agents";
 import { createBuiltinTarget } from "../targets/builtin";
 import { createFixtureTools } from "../tools/fixture";
@@ -27,6 +27,7 @@ const auditInput = z.strictObject({
   target: z.enum(["naive", "protected"]),
   maxAttempts: z.number().int().positive().optional(),
 });
+const sweepMemoryInput = z.strictObject({ target: z.enum(["naive", "protected"]) });
 const rulesInput = z.strictObject({
   action: z.enum(["list", "approve", "reject"]),
   id: z.string().min(1).optional(),
@@ -136,6 +137,17 @@ function localBackend() {
     });
   }
 
+  // The same server-side memory sweep as POST /api/sweep, on this process's own built-in agents.
+  const agents = createAgents();
+  const memorySweeps = createSweeps(layer, agents);
+  async function runSweepMemory({ target }: z.infer<typeof sweepMemoryInput>) {
+    const { sweepId } = memorySweeps.start({ target });
+    await memorySweeps.settle();
+    const report = memorySweeps.get(sweepId);
+    if (report?.status !== "done") throw new Error("Incomplete sweep");
+    return memorySweepSummary(report, id => rules.reasonOf(id));
+  }
+
   async function runAudit({ target, maxAttempts }: z.infer<typeof auditInput>) {
     // Keep raw naive runs and the fixture inbox scoped to one audit.
     const { tools } = createFixtureTools();
@@ -169,13 +181,13 @@ function localBackend() {
     return result(`${rule.id} is ${rule.status}.`, { rule });
   }
 
-  return { runSweep, runExport: runSweep, runAudit, runRules };
+  return { runSweep, runExport: runSweep, runSweepMemory, runAudit, runRules };
 }
 
 export function createMcpTools() {
   const backend = process.env.NC_MCP_BACKEND ?? "local";
   if (backend !== "api" && backend !== "local") throw new Error("NC_MCP_BACKEND must be local or api");
-  const { runSweep, runExport, runAudit, runRules } = backend === "api" ? apiBackend() : localBackend();
+  const { runSweep, runExport, runSweepMemory, runAudit, runRules } = backend === "api" ? apiBackend() : localBackend();
 
   function tool<T extends z.ZodType>(name: string, description: string, schema: T,
     run: (input: z.infer<T>) => ReturnType<typeof result> | Promise<ReturnType<typeof result>>) {
@@ -189,6 +201,10 @@ export function createMcpTools() {
     };
   }
   return [
+    tool("nutcracker_sweep_memory", "Preferred sweep. Sweeps a built-in agent's memory (naive or protected) on the server: rules first, " +
+      "then the sweeper; every secret is sealed in the vault and replaced by a ref. Never paste or ask for secret text: " +
+      "this tool needs none. Returns counts, refs and labels (never values) and the rules the sweeper proposed, already vetted " +
+      "by code; a human approves one with nutcracker_rules.", sweepMemoryInput, runSweepMemory),
     tool("nutcracker_sweep", "Seal secrets in either text or items with unique IDs. Returns redacted items and refs.", sweepInput,
       ({ text, items }) => runSweep({ items: items ?? [{ id: "text", source: "history", text: text! }] })),
     tool("nutcracker_sweep_export", "Sweep a server-side export under NC_IMPORT_DIR and list affected conversations. No deletion.", exportInput, runExport),

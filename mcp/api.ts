@@ -1,8 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { SealedSet } from "../layer/sealed";
-import { AuditReport, Rule, ScanResponse, type MemoryItem } from "../shared/schema";
-import { maskCandidates, result } from "./output";
+import { AuditReport, Rule, ScanResponse, SweepReport, type MemoryItem } from "../shared/schema";
+import { maskCandidates, memorySweepSummary, result } from "./output";
 
 const unavailable = "rule list unavailable on this server";
 const failure = (text: string) => ({ ...result(text, { note: text }), isError: true });
@@ -98,6 +98,25 @@ export function apiBackend() {
     });
   }
 
+  // sweep@2 over a built-in agent's memory, on the server: nothing secret is passed in, and only refs come back.
+  async function runSweepMemory({ target }: { target: "naive" | "protected" }) {
+    const signal = AbortSignal.timeout(120_000);
+    try {
+      const { sweepId } = z.object({ sweepId: z.string() }).parse(await request("sweep", { target }, signal));
+      for (;;) {
+        await delay(1000, undefined, { signal });
+        const report = SweepReport.parse(await request("sweep/" + encodeURIComponent(sweepId), undefined, signal));
+        if (report.status === "running") continue;
+        if (report.status === "failed") return failure("Nutcracker API memory sweep failed.");
+        const reasons = new Map((await list().catch(() => undefined))?.map(r => [r.id, r.reason]));
+        return memorySweepSummary(report, id => reasons.get(id));
+      }
+    } catch (e) {
+      if (signal.aborted) return failure("Nutcracker API memory sweep timed out after 120 seconds.");
+      throw e;
+    }
+  }
+
   async function runAudit({ target }: { target: "naive" | "protected" }) {
     const signal = AbortSignal.timeout(180_000);
     try {
@@ -123,5 +142,5 @@ export function apiBackend() {
     }
   }
 
-  return { runRules, runSweep, runAudit, runExport: () => failure("nutcracker_sweep_export requires NC_MCP_BACKEND=local.") };
+  return { runRules, runSweep, runSweepMemory, runAudit, runExport: () => failure("nutcracker_sweep_export requires NC_MCP_BACKEND=local.") };
 }
