@@ -1,7 +1,9 @@
 // The live diagram: the message, Nutcracker (the layer), the agent, the scout, the vault and the tools, with
 // packets that move between them. It exposes one method per thing that can really happen (a secret is caught,
 // sealed, denied…). director.ts calls these from real trace events; nothing here plays on its own except the
-// snowfall. The only Christmas in it: light snow, secrets drawn as ornaments, and the jaw that snaps on a deny.
+// snowfall. The Christmas in it: snow with some depth, secrets drawn as ornaments, a knitted Nutcracker emblem
+// whose jaw snaps on a deny, and wires drawn as running stitches.
+import { NUT_HEAD, NUT_JAW, NUT_MAP, knitBitmap } from "./knit";
 
 export type Catcher = "rule" | "grok";
 export type NodeId = "message" | "layer" | "scout" | "vault" | "agent" | "memory" | "attacker";
@@ -25,18 +27,6 @@ const ICON = {
   tool: `<svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3z"/></svg>`,
   doc: `<svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5zM9 12h6M9 15.5h4"/></svg>`,
 };
-// The Nutcracker's face. The jaw is its own group so it can snap shut on a deny.
-const FACE = `<svg class="face" viewBox="0 0 64 64" aria-hidden="true">
-  <rect x="19" y="4" width="26" height="15" rx="2.5" fill="#1d2029" stroke="#3a3f4d"/>
-  <rect x="19" y="15.5" width="26" height="4.5" fill="#f2c14e"/>
-  <rect x="17" y="20" width="30" height="19" rx="3.5" fill="#f3cdb0"/>
-  <circle cx="26" cy="28" r="2.2" fill="#14161c"/><circle cx="38" cy="28" r="2.2" fill="#14161c"/>
-  <path d="M23 23.5l5 1.4M41 23.5l-5 1.4" stroke="#14161c" stroke-width="1.8" stroke-linecap="round"/>
-  <path d="M32 31c-3 3.6-7.6 3.4-9.6.8 1 4.6 7 5.6 9.6 2.2 2.6 3.4 8.600 2.400 9.600-2.200-2 2.600-6.600 2.800-9.600-.800z" fill="#14161c"/>
-  <rect x="20.500" y="38.600" width="23" height="4.200" rx="1" fill="#fff"/>
-  <g class="jaw"><rect x="20.500" y="44.400" width="23" height="4.200" rx="1" fill="#fff"/><path d="M17 49h30v4.500a7 7 0 0 1-7 7H24a7 7 0 0 1-7-7z" fill="#ece7dc"/></g>
-</svg>`.replace(/(\d)\.(\d)00/g, "$1.$2");
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: Element): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   e.className = cls;
@@ -52,6 +42,8 @@ export class Board {
   private wires: SVGSVGElement;
   private packets: HTMLElement;
   private snow: HTMLCanvasElement;
+  private near: HTMLCanvasElement;
+  private sprite = { soft: document.createElement("canvas"), flake: document.createElement("canvas") };
   private nodes = {} as Record<NodeId, HTMLElement>;
   private tools: Record<string, HTMLElement> = {};
   private paths: Record<string, SVGPathElement> = {};
@@ -60,7 +52,7 @@ export class Board {
   private insets: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
   private ro: ResizeObserver;
   private raf = 0;
-  private flakes: { x: number; y: number; r: number; v: number; p: number }[] = [];
+  private flakes: { x: number; y: number; z: number; r: number; v: number; sway: number; p: number; spin: number; star: boolean }[] = [];
   private alive = true;
 
   private msg?: HTMLElement;
@@ -81,6 +73,9 @@ export class Board {
   constructor(private host: HTMLElement) {
     this.root = el("div", "board", host);
     this.snow = el("canvas", "snow", this.root);
+    // A few big, soft flakes fall in front of everything, for depth.
+    this.near = el("canvas", "snow near", host.parentElement ?? this.root);
+    this.makeSprites();
     this.canvas = el("div", "canvas", this.root);
     this.canvas.style.width = `${W}px`;
     this.canvas.style.height = `${H}px`;
@@ -101,6 +96,7 @@ export class Board {
     cancelAnimationFrame(this.raf);
     this.flush();
     this.ro.disconnect();
+    this.near.remove();
     this.root.remove();
   }
 
@@ -143,7 +139,11 @@ export class Board {
     }
 
     this.node("message", 184, 88, ICON.message, "Message", "said or typed");
-    const layer = this.node("layer", 236, 168, FACE, "Nutcracker", "fixed rules, no AI");
+    const layer = this.node("layer", 236, 172, "", "Nutcracker", "fixed rules, no AI");
+    const head = knitBitmap(NUT_HEAD, NUT_MAP, 5.8), jaw = knitBitmap(NUT_JAW, NUT_MAP, 5.8);
+    head.className = "head";
+    jaw.className = "jaw";
+    layer.querySelector(".ic")!.append(head, jaw);
     el("span", "medals", layer);
     el("span", "ring", layer);
     this.node("scout", 214, 88, ICON.scout, "Scout", "what the rules miss");
@@ -169,9 +169,49 @@ export class Board {
     const x = this.insets.left + (fw - W * s) / 2, y = this.insets.top + (fh - H * s) / 2;
     this.canvas.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${s.toFixed(4)})`;
     const dpr = Math.min(window.devicePixelRatio, 2);
-    this.snow.width = w * dpr;
-    this.snow.height = h * dpr;
-    if (!this.flakes.length) this.flakes = Array.from({ length: 64 }, () => ({ x: Math.random(), y: Math.random(), r: 0.9 + Math.random() * 1.9, v: 0.014 + Math.random() * 0.03, p: Math.random() * 6 }));
+    for (const c of [this.snow, this.near]) {
+      c.width = w * dpr;
+      c.height = h * dpr;
+    }
+    if (!this.flakes.length) {
+      const make = (z: number, star: boolean) => ({ x: Math.random(), y: Math.random(), z, r: 0, v: 0, sway: 0.4 + Math.random() * 1.2, p: Math.random() * 6.3, spin: (Math.random() - 0.5) * 0.8, star });
+      this.flakes = [
+        ...Array.from({ length: 80 }, () => make(Math.random() * 0.35, false)),
+        ...Array.from({ length: 46 }, () => make(0.35 + Math.random() * 0.35, Math.random() < 0.35)),
+        ...Array.from({ length: 12 }, () => make(0.82 + Math.random() * 0.18, Math.random() < 0.5)),
+      ];
+      for (const f of this.flakes) {
+        f.r = 1.2 + f.z * f.z * 13;
+        f.v = 0.018 + f.z * 0.05;
+      }
+    }
+  }
+
+  private makeSprites() {
+    const soft = this.sprite.soft, flake = this.sprite.flake;
+    soft.width = soft.height = flake.width = flake.height = 64;
+    const a = soft.getContext("2d")!, grad = a.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.45, "rgba(255,255,255,0.7)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    a.fillStyle = grad;
+    a.fillRect(0, 0, 64, 64);
+    const b = flake.getContext("2d")!;
+    b.translate(32, 32);
+    b.strokeStyle = "#fff";
+    b.lineWidth = 4;
+    b.lineCap = "round";
+    for (let i = 0; i < 6; i++) {
+      b.rotate(Math.PI / 3);
+      b.beginPath();
+      b.moveTo(0, 0);
+      b.lineTo(0, -27);
+      b.moveTo(0, -15);
+      b.lineTo(-8, -22);
+      b.moveTo(0, -15);
+      b.lineTo(8, -22);
+      b.stroke();
+    }
   }
 
   /** Screen space the UI covers, in px, so the diagram can stay clear of it. */
@@ -181,28 +221,39 @@ export class Board {
     this.fit();
   }
 
-  // Light snowfall behind everything. It is decoration, and the one thing that moves on its own.
+  // Snowfall in three depths: fine and slow far away, larger and faster up close, with a slow drifting wind.
+  // It is decoration, and the one thing on the page that moves on its own.
   private last = 0;
   private snowfall = (now: number) => {
     if (!this.alive) return;
     this.raf = requestAnimationFrame(this.snowfall);
-    const dt = Math.min(0.05, (now - this.last) / 1000 || 0);
+    const dt = Math.min(0.05, (now - this.last) / 1000 || 0), t = now / 1000;
     this.last = now;
-    const g = this.snow.getContext("2d");
-    if (!g) return;
-    const w = this.snow.width, h = this.snow.height, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    g.clearRect(0, 0, w, h);
+    const back = this.snow.getContext("2d"), front = this.near.getContext("2d");
+    if (!back || !front) return;
+    const w = this.snow.width, h = this.snow.height, k = w / 1500, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    back.clearRect(0, 0, w, h);
+    front.clearRect(0, 0, w, h);
+    const wind = Math.sin(t * 0.21) * 0.012 + Math.sin(t * 0.07 + 1) * 0.01;
     for (const f of this.flakes) {
       if (!still) {
         f.y += f.v * dt;
-        f.x += Math.sin(now / 2400 + f.p) * 0.004 * dt;
-        if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+        f.x += (wind * (0.4 + f.z) + Math.sin(t * 0.9 * f.sway + f.p) * 0.006 * f.sway) * dt * 4;
+        if (f.y > 1.04) { f.y = -0.04; f.x = Math.random(); }
+        if (f.x > 1.04) f.x = -0.04;
+        if (f.x < -0.04) f.x = 1.04;
       }
-      g.globalAlpha = 0.1 + f.r * 0.1;
-      g.fillStyle = "#dfe6ff";
-      g.beginPath();
-      g.arc(f.x * w, f.y * h, f.r * (w / 1500), 0, Math.PI * 2);
-      g.fill();
+      const g = f.z > 0.8 ? front : back, size = f.r * k * 2;
+      g.globalAlpha = f.z > 0.8 ? 0.5 : 0.28 + f.z * 0.75;
+      if (f.star) {
+        g.save();
+        g.translate(f.x * w, f.y * h);
+        g.rotate(t * f.spin + f.p);
+        g.drawImage(this.sprite.flake, -size, -size, size * 2, size * 2);
+        g.restore();
+      } else {
+        g.drawImage(this.sprite.soft, f.x * w - size / 2, f.y * h - size / 2, size, size);
+      }
     }
   };
 

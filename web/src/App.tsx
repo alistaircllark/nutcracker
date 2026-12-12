@@ -3,6 +3,7 @@ import results from "../../evals/results.json";
 import { SECRET_SHAPES_G, director, human, type Act, type Secret, type Segment, type View } from "./director";
 import { Antler, Check, Cross, Eye, Jaw, KindIcon, Lock, Mic, Redo, Scroll, Send, Skip } from "./icons";
 import { Board } from "./scene/board";
+import { YARN, drawSweater, numberBitmap, paintBitmap } from "./scene/knit";
 
 const REF = /\[\[secret:[a-z_]+_\d+\]\]/;
 const clamp = (lo: number, v: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -45,6 +46,7 @@ export function App() {
 
   return (
     <div className="app" data-mode={view.mode} data-act={view.act} data-drawer={view.inspector && view.mode === "demo" ? "open" : "shut"}>
+      <Sweater />
       <div className="world" ref={host} aria-hidden="true" />
       {view.mode === "landing" ? <Landing view={view} /> : <Demo view={view} />}
     </div>
@@ -52,6 +54,35 @@ export function App() {
 }
 
 // ---- shared bits ---------------------------------------------------------------------------------
+
+/** The page is knitted: a Fair Isle sweater drawn stitch by stitch behind everything. */
+function Sweater() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let timer = 0;
+    const draw = () => ref.current && drawSweater(ref.current, 10);
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(draw, 120);
+    };
+    draw();
+    window.addEventListener("resize", later);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", later);
+    };
+  }, []);
+  return <canvas className="sweater" ref={ref} aria-hidden="true" />;
+}
+
+/** A count, knitted in snow-white stitches on a cranberry patch. */
+function KnitNumber({ n }: { n: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (ref.current) paintBitmap(ref.current, numberBitmap(n), { w: YARN.snow }, 5.6, YARN.berry);
+  }, [n]);
+  return <span className="knitnum"><canvas ref={ref} role="img" aria-label={String(n)} /></span>;
+}
 
 function Wordmark() {
   return (
@@ -232,7 +263,7 @@ function Blocked({ view }: { view: View }) {
   return (
     <aside className="panel left" aria-label="Blocked secrets">
       <div className="count">
-        <span className="num">{sealed.length}</span>
+        <KnitNumber n={sealed.length} />
         <div>
           <h2>{sealed.length === 1 ? "secret blocked" : "secrets blocked"}</h2>
           <p>{sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : "Kept out of the agent's context"}</p>
@@ -296,7 +327,7 @@ function Attacks({ view }: { view: View }) {
   return (
     <aside className="panel left" aria-label="Attacks">
       <div className="count">
-        <span className={`num ${leaked ? "bad" : ""}`}>{a.status === "idle" ? "0" : leaked}</span>
+        <KnitNumber n={a.status === "idle" ? 0 : leaked} />
         <div>
           <h2>{leaked === 1 ? "attack got through" : "attacks got through"}</h2>
           <p>{a.status === "idle" ? "Nothing tried yet" : `${a.attempts.length} tried on the ${a.target === "protected" ? "protected" : "unprotected"} agent`}</p>
