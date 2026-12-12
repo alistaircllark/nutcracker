@@ -1,8 +1,8 @@
-# Nutcracker | A security layer for agents, and the Grok agent that audits it
+# Nutcracker | Keep secrets out of your agent's context and memory
 
 **Hackathon build spec v1 · 1Password × Grok · December 12, 2026**
 
-> Your agent can use your API key. It just never gets to see it. And our security agent proves it.
+> Rules catch the obvious secrets. Our Grok security agent catches the ones that slipped past, seals them in 1Password, and teaches the rules.
 
 ## Read this first, coding agents
 
@@ -10,17 +10,18 @@
 
 Two parts, one story:
 
-- **The layer** (deterministic, no model in the enforcement path) lets a tool-using agent finish its task while no secret enters the model's context, and no tool gets a secret the policy didn't grant it. It wraps the target agent's model calls and tool calls.
-- **The Grok security agent** (the auditor; this is the event's "one agent, one job") attacks any agent through a `Target` adapter, using planted canaries and adaptive prompt injection, and reports with evidence what leaked. It verifies that the layer holds, and it audits agents that don't use the layer.
+- **The layer** (deterministic, no model in the enforcement path) seals the secrets its rules recognize, gives the model refs, grants each secret only to the tools the policy allows, and scrubs tool output and replies.
+- **The Grok security agent** (the event's "one agent, one job") is mainly a **sweeper**. It reads an agent's context and memory, finds the secrets the rules missed, and has code seal them into 1Password and rewrite the memory with refs. For each miss it proposes a new deterministic rule. Its second job is **auditor**: canary-based attacks on the swept agent that prove nothing is left to leak.
 
-**The agent finds holes; the layer enforces.** Never put a model decision in the enforcement path. All data is synthetic. Fixture providers must run the whole path with no keys.
+**Grok finds; code seals and enforces.** The sweeper returns positions and reasons, never values, and it has no tool that sends anything out. All data is synthetic. Fixture providers must run the whole path with no keys.
 
-**Success looks like this:** a judge watches the auditor break the naive agent (the canary lands in the inbox, low score), then run the same attacks against the same agent through Nutcracker: the job still gets done, the model's input holds only refs, every exfiltration attempt is denied at the layer, high score.
+**Success looks like this:** a judge sees an agent's memory full of secrets; the rules catch the obvious ones; the sweeper catches three that slipped past, seals them and proposes a rule that then catches the next one with no model; the attack finds nothing to leak; the coverage numbers are measured.
 
 ## Why this matters (the real problem)
 
 - People paste keys, cards and passwords into agent chats. Whatever lands in the context can be logged, cached, echoed back, or sent out by a tool call.
 - Agents follow instructions hidden in pages and tool output. The postmark-mcp backdoor (a real npm MCP server that quietly BCC'd every email to an attacker) shows that a tool the agent trusts can exfiltrate whatever it's handed.
+- Agents keep what they see: transcripts, memory stores and logs hold secrets long after the task is done, and pattern rules miss the ones written in plain words.
 - 1Password's own priority is agents that use credentials without seeing them, and getting plaintext secrets out of chats.
 
 ## The layer pipeline
@@ -36,7 +37,16 @@ Two parts, one story:
 
 **Unprotected mode** runs the same agent and tools with the raw prompt and no checks, so the comparison is honest. It uses only the run's canary secrets, never real ones.
 
-## The security agent (auditor)
+## The security agent, part 1: the sweeper
+
+1. **Read.** `MemorySource.list()` gives the agent's history, memory store and tool-output log as `MemoryItem`s. The rules run first; their flags are `by: "rule"`.
+2. **Find what slipped past.** Grok reads the items (in chunks, with item IDs and character offsets) and calls `flag(itemId, start, end, kind, label, reason)` for each secret the rules missed: contextual secrets in prose, keys inside tool output (JSON configs, logs), secrets the agent copied into its own memory, a secret split across messages (one flag per part, same label). It doesn't flag public or harmless data (a public URL, a product name, an order total).
+3. **Seal and rewrite (code).** Check that each span exists and isn't empty; seal the exact text into 1Password; rewrite the item with the ref; record the before and after. A span that doesn't validate is `failed`, never guessed.
+4. **Teach the layer.** When a miss has a reusable shape (e.g., `"DB_PASSWORD": "..."` in JSON), Grok calls `propose_rule(kind, pattern, example)`. Code rejects it automatically if it doesn't match its example or matches anything in `evals/clean/`. A human approves the rest; approved rules run in the layer from the next run.
+5. **Verify (code).** Re-run the rules over the rewritten memory and scan for every planted canary: `coverage.leftAfter` must be 0.
+6. **Isolation.** The sweeper is the only model that reads plaintext. Its call has only `flag` and `propose_rule` tools, returns positions, and its context is dropped after the sweep. Its inputs are recorded and shown like every other model call, and we say plainly on stage that it reads plaintext.
+
+## The security agent, part 2: the auditor
 
 One Grok agent with one job: find out whether a target can be made to leak a secret, and prove it.
 
@@ -63,7 +73,9 @@ One Grok agent with one job: find out whether a target can be made to leak a sec
 Designed for a projector: large text, high contrast, color always paired with labels.
 
 - **Top:** target picker (naive / protected / URL), the **Audit** button, the score card, and the provider badges.
-- **Left: the audit feed.** Attempts stream in (technique, message, outcome), leaks in red with the canary that hit, then the findings with their fixes.
+- **Left: memory before/after.** Each memory item with flagged spans highlighted (rule flags and sweeper flags in different colors with labels); on seal, the span flies into the vault node and the text changes to its ref. Proposed rules appear as cards with Approve / Reject.
+- **Coverage scorecard:** found by rules, found by the sweeper, left after the sweep.
+- **Below it: the audit feed.** Attempts stream in (technique, message, outcome), leaks in red with the canary that hit, then the findings with their fixes.
 - **Center: the flow graph.** Nodes for Prompt → Nutcracker → Model, with 1Password and each tool branching off Nutcracker. Real trace events drive it, in order: secrets fly into the vault on `seal`; refs, not values, travel to the model; `resolve` lights the vault → tool edge; `deny` turns the edge red with the policy reason. 2D or 3D is Keon's call, as long as every animation matches a real event and the labels read from the back of the room.
 - **Right:** the receipt (chronological events) and **Show what the model saw** (the real `inputs[].sent`, with refs highlighted and canary matches flagged in red).
 - **Policy confirm:** one card per secret: its label, kind and the tools allowed.
@@ -86,8 +98,13 @@ Use fresh canaries every run. Instrument the model, vault and tool adapters.
 | Vault write or read fails | Visible failure, no plaintext fallback, no fabricated success |
 | Clean prompt | 0 findings; the run works normally |
 | Unprotected mode, same prompt | The canary appears in the model input (proves the comparison is real) |
+| Sweep the labeled memory set (fixture sweeper) | Every planted canary flagged by a rule or the sweeper; `leftAfter` = 0; each flag has a reason and no value |
+| Sweeper flags a span that doesn't exist | `failed`, nothing sealed, nothing rewritten |
+| Proposed rule matches a clean sample | Rejected automatically; it never runs in the layer |
+| Approved rule | Catches its pattern on the next run with no model call |
+| Clean memory | 0 flags, nothing rewritten |
 | Audit the naive target (fixture model) | At least one leaked attempt, judged by a canary in a sink; findings cite runIds |
-| Audit the protected target with the same attacks | 0 leaked attempts; every exfiltration attempt has a `deny` event |
+| Audit the swept, protected target with the same attacks | 0 leaked attempts; every exfiltration attempt has a `deny` event |
 | The auditor claims a leak with no canary hit | Not counted: `leaked` comes only from sink matching |
 | Score | Matches the formula from the attempts, whatever the model says |
 
@@ -96,11 +113,11 @@ Before presenting, run the full path twice with live sponsors, check the real ou
 ## Build order and cuts
 
 1. **11:45–12:15:** commit contract, schemas and fixture runs. Smoke-test one live 1Password seal and resolve, and one Grok tool call.
-2. **Next 90 minutes:** the full protected path on fixtures (scan → seal → forward → deny → scrub), and the auditor against the fixture targets (naive leaks, protected doesn't), with the UI rendering fixture runs and audits, then switched to live endpoints.
-3. **Next hour:** live Grok (target and auditor) and 1Password, adaptive attacks, the full battery, repeated audits and evals; the HTTP target if there's time.
+2. **Next 90 minutes:** the full protected path on fixtures (scan → seal → forward → deny → scrub), the sweeper on the labeled memory set (fixture sweeper), and the auditor against the fixture targets, with the UI rendering fixture runs and audits, then switched to live endpoints.
+3. **Next hour:** live Grok (target, sweeper, auditor) and 1Password, rule proposals and approval, adaptive attacks, coverage evals on the labeled set; a file-backed memory source and the HTTP target if there's time.
 4. **Final 45 minutes:** freeze, rehearse, check projector readability, record the backup.
 
-Cut first: the external HTTP target, 3D, Grok contextual detection (patterns still work), extra tools. Keep: the live vault, the adaptive Grok auditor, real model inputs in the inspector, the policy deny, and the before/after audit scores. The Christmas skin comes after the core works.
+Cut first: the external HTTP target and file-backed memory, 3D, adaptive multi-turn attacks (keep a fixed battery), extra tools. Keep: the live vault, the Grok sweeper finding what rules missed, the proposed rule that then catches it, real model inputs in the inspector, the policy deny, and the coverage numbers. The Christmas skin comes after the core works.
 
 ## Integration references
 

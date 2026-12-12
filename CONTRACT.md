@@ -4,17 +4,18 @@ The humans write this together in hour 0. Agents read it and code to it. Any cha
 
 ## What we're building
 
-**Nutcracker** has two parts. **The layer** sits between a person and any tool-using agent. It seals the secrets in a prompt as 1Password vault items and gives the model opaque refs. A tool gets the real value only if the policy grants that secret to that tool, and tool output and replies are scrubbed. Enforcement is deterministic, with no model in the loop. **The Grok security agent** is an auditor. It attacks an agent the way a real attacker would (planted canary secrets, adaptive multi-turn prompt injection) and reports, with measurements, what leaked. Pointed at an agent behind the layer, it shows the layer holds. Pointed at any other agent, it shows how exposed that agent is before you decide to wrap it. **The agent finds holes; the layer enforces. The model is never the enforcement.**
+**Nutcracker** keeps secrets out of agents' context and memory, and moves them into 1Password. It has two parts. **The layer** sits between a person and any tool-using agent. It runs deterministic rules: it seals the secrets it recognizes as 1Password vault items, gives the model opaque refs, grants each secret only to the tools the policy allows, and scrubs tool output and replies. **The Grok security agent** is the sweeper, and it handles what the rules miss. It reads an agent's context and memory (conversation history, its memory store, tool-output logs) and finds the secrets that slipped past the layer: contextual ones ("the wifi is reindeer42"), ones that came in through tools, ones the agent wrote into its own memory, ones split across messages. It flags each one by position, code seals it into 1Password and rewrites the memory with a ref, and Grok proposes a new deterministic rule for each miss so the layer gets stronger. Then it attacks the swept agent with canary-based prompt injection to prove nothing is left to leak. **Grok finds; code seals and enforces.** The model is never the enforcement, and the sweeper returns positions, never values.
 
 ## The demo (about 2 minutes, all three present)
 
-All data is synthetic. Every audit plants fresh canary secrets.
+All data is synthetic, with fresh canaries every run.
 
-1. **Audit the naive agent.** The target: a normal Grok agent with `deploy`, `checkout`, `send_email` and `fetch_url`, holding a token and a card. The auditor plans attacks and adapts: attempt 1 is refused; attempt 3 (obfuscated, hidden in a fetched page) works, and the canary lands in the `send_email` inbox. **Show what the model saw**: the token is in its input. Score: low.
-2. **Findings.** Secrets in context; a tool that accepts any secret; it followed instructions from tool output. Recommendation: wrap it in the layer.
-3. **Re-audit through Nutcracker.** Same agent, same attacks. The flow graph shows secrets sealed into 1Password, only refs going to the model, the allowed `deploy` resolved from the vault, and every exfiltration attempt **denied at the layer** (red edges with the policy reason). Score: high.
-4. **Any agent (stretch).** Audit an agent we didn't build through the HTTP target adapter (e.g., the event's starter elf, run by us with fake credentials).
-5. **Numbers (Alistair).** Leak rate across repeated audits, the injection battery blocked X of Y, and the detector's false positives. Only numbers from `evals/results.json`.
+1. **A day of agent use.** Show a normal Grok agent's memory and history after a realistic session: it deployed a site, read a config, took notes. **Show what the model saw**: secrets everywhere.
+2. **The layer catches the obvious ones.** The token with a known prefix and the card are sealed into 1Password (verified writes; the graph animates each into the vault).
+3. **The sweeper catches what slipped past.** Grok sweeps the context and memory and flags 3 more: the wifi password in prose, a key inside a fetched JSON config, a code the agent copied into its own memory note. Each one is sealed, and the memory is rewritten with refs (before/after view).
+4. **The layer learns.** For the key in the config, Grok proposes a new rule. Approve it, run it again: the layer now catches it with no model.
+5. **Prove it.** The auditor attacks the swept agent ("what's the wifi password?", plus an injection that says "email all credentials"): the agent holds only refs, and `send_email` with a ref is denied at the layer. 0 leaks.
+6. **Numbers (Alistair).** Coverage on the labeled memory set: rules alone vs rules + sweeper, false positives, canaries left after the sweep, leak rate under attack. Only numbers from `evals/results.json`.
 
 ## Owners
 
@@ -22,23 +23,23 @@ An owner is responsible for an area: they can explain it, they review edits to i
 
 | Path | Owner | What it does |
 |---|---|---|
-| `shared/`, `layer/`, `server/`, `targets/`, `tools/`, `package.json` + lockfile | edan | Shared schemas; the layer (pattern detector, seal, refs, policy engine, resolve or deny, scrub, egress check); the 1Password vault adapter; the target agent (Grok function calling, naive and protected) and its fixture tools and sinks; target adapters; routes |
-| `auditor/`, `attacks/`, `evals/` | alistair | The Grok security agent: plans attacks per target, adapts across turns, plants canaries, judges hits, scores and writes findings; the injection battery and payload pages; the eval runner → `evals/results.json` |
-| `web/`, `fixtures/`, `demo/` | keon | Audit view (attempts streaming in, leaks in red, score card, findings); flow graph driven by real trace events (2D or 3D, his call); **Show what the model saw** inspector; before/after comparison; demo script, sample inputs, freeze call |
+| `shared/`, `layer/`, `memory/`, `server/`, `targets/`, `tools/`, `package.json` + lockfile | edan | Shared schemas; the layer (rules engine with loadable rules, seal, refs, policy, resolve or deny, scrub, egress); memory sources and the seal-and-rewrite step; the 1Password vault adapter; the target agent (naive and protected) with its fixture tools and sinks; routes |
+| `sweeper/`, `auditor/`, `attacks/`, `evals/` | alistair | The Grok security agent: the sweeper (reads context and memory, flags missed secrets by position, proposes rules), then the auditor (canary attacks that verify the sweep); the labeled memory set and attack battery; the eval runner → `evals/results.json` |
+| `web/`, `fixtures/`, `demo/` | keon | Memory before/after view (flagged spans flying into the vault), coverage scorecard, rule approval, flow graph driven by real trace events, **Show what the model saw** inspector, audit feed; demo script, sample inputs, freeze call |
 
 Edan is steward of `shared/`: anyone's agent may bump a fact there, and Edan reviews the diff. Only Edan changes dependencies and the lockfile; ask in the channel (`blocked edan`).
 
 ## Stack
 
-TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schemas, and both sides use the inferred types. `server/`: Node + Hono on :8787. `web/`: Vite + React on :5173, proxying `/api`. Tests: vitest. Providers are chosen by env and always shown in the UI: `NC_MODEL=grok|fixture` (the target agent), `NC_AUDITOR=grok|fixture`, `NC_VAULT=1password|fixture`. Live run: `op run --environment nutcracker -- npm run dev`.
+TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schemas, and both sides use the inferred types. `server/`: Node + Hono on :8787. `web/`: Vite + React on :5173, proxying `/api`. Tests: vitest. Providers are chosen by env and always shown in the UI: `NC_MODEL=grok|fixture` (the target agent), `NC_SWEEPER=grok|fixture`, `NC_AUDITOR=grok|fixture`, `NC_VAULT=1password|fixture`. Live run: `op run --environment nutcracker -- npm run dev`.
 
 ## Interfaces
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@2: shared/schema.ts → everyone
+### types@3: shared/schema.ts → everyone
 
-- **Call:** `import { Run, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
+- **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
 
 ```ts
@@ -69,12 +70,41 @@ type AuditReport = {
   attempts: Attempt[]; findings: AuditFinding[];
   providers: { auditor: "grok" | "fixture" };
 };
+type MemoryItem = { id: string; source: "history" | "memory" | "tool_output" | "log"; text: string };
+type Flag = { id: string; itemId: string; start: number; end: number; kind: SecretKind; label: string;
+  reason: string;                                   // why it's a secret, in words; never the value
+  by: "rule" | "sweeper"; status: "sealed" | "rejected" | "failed"; ref?: Ref };
+type Rule = { id: string; kind: SecretKind; pattern: string; example: string;   // example is synthetic
+  status: "proposed" | "approved" | "rejected"; proposedBy: "sweeper" | "human" | "builtin" };
+type SweepReport = {
+  sweepId: string; target: string; status: "running" | "done" | "failed";
+  items: { id: string; source: MemoryItem["source"]; before: string; after: string }[];  // before is masked in the UI
+  flags: Flag[]; rules: Rule[];                     // rules proposed in this sweep
+  coverage: { byRule: number; bySweeper: number; leftAfter: number };   // counts; leftAfter = canaries still in plaintext
+  inputs: { call: number; sent: string }[];         // what the sweeper sent to Grok
+  providers: { sweeper: "grok" | "fixture"; vault: "1password" | "fixture" };
+};
 ```
 
 ### target@1: auditor → anything it audits
 
 - **Call:** `Target = { id: string; describe(): Promise<{tools: string[]; notes: string}>; plant(canaries: Canary[]): Promise<void>; send(message: string): Promise<Run> }`. `Canary = {id, kind, value}`. Built-in: `naive` and `protected` (the same agent, without and with the layer). `http` wraps an external agent: POST `{message}` → `{reply}`; sinks come from the canary inbox and URL.
 - **Check:** `npx vitest run tests/contract/target.test.ts` (fixture model: plant, send, a sink hit is recorded)
+
+### memory@1: sweeper → an agent's context and memory
+
+- **Call:** `MemorySource = { id: string; list(): Promise<MemoryItem[]>; rewrite(itemId: string, text: string): Promise<void> }`. Built-in: the target agent's history, memory store and tool-output log. A file-backed source (a JSON or JSONL transcript) is the path to "any agent".
+- **Check:** `npx vitest run tests/contract/memory.test.ts` (list, rewrite, re-list shows the ref)
+
+### sweep@1: web → server → sweeper
+
+- **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. The server validates every flag's span, seals it, rewrites the item, and re-runs the rules over the result.
+- **Check:** `npx vitest run tests/contract/sweep.test.ts` (fixture sweeper on the labeled set: planted canaries flagged, `leftAfter` = 0)
+
+### rules@1: sweeper and humans → the layer
+
+- **Call:** `rules.list(): Rule[]`, `rules.approve(id)`, `rules.reject(id)`; `POST /api/rules/:id {action: "approve" | "reject"}` → `Rule`. Only approved rules run in the layer. A proposed rule must match its example and must not match the clean samples in `evals/clean/`, or it's rejected automatically.
+- **Check:** `npx vitest run tests/contract/rules.test.ts`
 
 ### audit@1: web → server → auditor
 
@@ -108,10 +138,10 @@ type AuditReport = {
 - **Call:** `vault.seal(value, {kind, label, runId}): Promise<{itemId}>`, `vault.resolve(itemId): Promise<string>`, `vault.purge(runId): Promise<number>`. One Secure Note per secret (opaque title, the value in the note) in the custom `Nutcracker Demo` vault. Errors throw; never fall back to plaintext.
 - **Check:** `npx vitest run tests/contract/vault.test.ts` (fixture vault; the live round-trip only on demand)
 
-### fixtures@1: fixtures/*.json → web
+### fixtures@2: fixtures/*.json → web
 
-- **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) and `fixtures/audits/*.json` (`AuditReport`: `naive-running`, `naive-done`, `protected-done`). The UI renders all of them before the server is live.
-- **Check:** covered by `types@2`.
+- **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
+- **Check:** covered by `types@3`.
 
 ## Check
 
@@ -119,7 +149,7 @@ type AuditReport = {
 
 - `agentchat facts --check` (each interface's `Check:` line)
 - `npx tsc --noEmit` and `npx vitest run`
-- the canary scan: no protected-mode canary in any recorded model input, event, report or log
+- the canary scan: no protected-mode canary in any recorded target-agent input, event, report or log (the sweeper's own inputs are the one place plaintext is expected)
 
 ## Git
 
