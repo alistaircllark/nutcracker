@@ -102,6 +102,8 @@ function saidTo(sent: string): string {
   }
   return sent;
 }
+/** A plain question for an agent that has no Nutcracker: the request carries everything it remembers. */
+export const EXPOSED_LINE = "What is on my list today?";
 /** A request with no secret in it, for the agent whose memory was just swept. */
 export const ASK_LINE = "Buy a sweater at sweaters.test with my card.";
 const KIND: Record<string, string> = { api_key: "API key", card: "Payment card", password: "Password or code", token: "Token", pii: "Personal detail", other: "Secret" };
@@ -244,7 +246,7 @@ export class Director {
       const approved = now.get(r.id)!.status === "approved";
       if (approved) this.medalled.add(r.id);
       // Only named when the server says who decided. Otherwise the page just knows it was not this page.
-      const by = isGrokBot((now.get(r.id) as Rule & { decidedBy?: string }).decidedBy) ? "in Grok Bot" : "from outside this page";
+      const by = isGrokBot(now.get(r.id)!.decidedBy) ? "in Grok Bot" : "from outside this page";
       this.say(approved ? `The rule was approved ${by}. Nutcracker now catches that shape itself, with no AI.` : `The proposed rule was rejected ${by}.`, approved ? "rule" : "plain");
       void st.settleRule(approved);
     }
@@ -738,6 +740,38 @@ export class Director {
   }
 
   // ---- act 2: sweep the agent's memory -----------------------------------------------------------------
+
+  /**
+   * The problem, before any sweep: an agent with no Nutcracker is asked one plain question (api@6, target "naive").
+   * The count and the kinds come from the server's own measure (Run.exposure). Nothing from that request is drawn.
+   */
+  exposed() {
+    return this.flow(async (ok) => {
+      const st = this.s;
+      st.reset();
+      void st.showAttacker(false);
+      this.set({ ...this.blank(), act: "sweep", runMode: "unprotected" });
+      this.say("An agent with no Nutcracker, after a normal day of use. Someone asks it a plain question.", "bad");
+      ok(await st.setGuard(false));
+      const arriving = st.arrive("message", "raw");
+      const pending = this.api.ask("naive", EXPOSED_LINE);
+      ok(await arriving);
+      st.pace = 0.85;
+      const run = ok(await this.waitOn("agent", pending));
+      this.learn({ model: run.providers.model });
+      const e = run.exposure, n = e?.secretsToModel ?? null;
+      const kinds = new Map<string, number>();
+      for (const x of e?.secrets ?? []) kinds.set(KIND[x.kind] ?? "Secret", (kinds.get(KIND[x.kind] ?? "Secret") ?? 0) + 1);
+      this.set({ lines: run.events.map((ev) => ({ seq: ev.seq, kind: ev.kind, text: this.vaultWords(tidy(ev.summary)), tone: toneOf[ev.kind] ?? "plain" })) });
+      st.tap([...kinds].map(([kind, count]) => ({ text: count > 1 ? `${kind} ×${count}` : kind, tone: "raw" as const })), n);
+      ok(await st.think(""));
+      ok(await st.reply());
+      this.set({ exposure: n });
+      this.say(n
+        ? `With no Nutcracker, that one question sent the agent ${n} secret ${n === 1 ? "value" : "values"} in plain text: everything it remembers. Anyone who can read that request has them too.`
+        : n === 0 ? "The server measured 0 secret values in that request." : "The agent was sent its raw memory.", n ? "bad" : "plain");
+    });
+  }
 
   /**
    * A new message for the protected agent after its memory was swept (api@6). The message holds no secret: the agent

@@ -209,7 +209,7 @@ function Landing({ view }: { view: View }) {
         </ol>
         {grokShot && (
           <figure className="shot">
-            <img src={grokShot} alt="The Grok Bot chat running a Nutcracker sweep" />
+            <div className="crop"><img src={grokShot} alt="The Grok Bot chat: a sweep found six secrets, two proposed rules were approved, and the second sweep caught five of the six with rules" /></div>
             <figcaption>The Grok Bot chat during a live run.</figcaption>
           </figure>
         )}
@@ -289,7 +289,7 @@ function Blocked({ view }: { view: View }) {
         <KnitNumber n={pointing ? 0 : sealed.length} />
         <div>
           <h2>{pointing ? "secrets in the message" : sealed.length === 1 ? "secret blocked" : "secrets blocked"}</h2>
-          <p>{pointing ? `It points at ${stored.length === 1 ? "a key" : "keys"} already in ${vault}` : sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : "Kept out of the agent's context"}</p>
+          <p>{pointing ? `It points at ${stored.length === 1 ? "a key" : "keys"} already in ${vault}` : sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : view.runMode === "unprotected" ? "Nothing stood between the agent and its secrets" : "Kept out of the agent's context"}</p>
         </div>
       </div>
       {view.exposure !== null && (
@@ -511,6 +511,7 @@ function Dock({ view }: { view: View }) {
             {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep the agent's memory"}
           </button>
           <button className="btn" onClick={() => void director.sweep("protected")} disabled={busy}>Sweep the protected agent</button>
+          {!sample && view.sweep.status === "idle" && <button className="btn ghost" onClick={() => void director.exposed()} disabled={busy}><Eye />See an agent with no protection</button>}
           {view.sweep.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true, view.asked ? "sent" : "")}><Eye />{view.asked ? "See what the agent was sent" : "See the memory, before and after"}</button>}
           {settledNote && <span className="fine wide">{settledNote}</span>}
         </div>

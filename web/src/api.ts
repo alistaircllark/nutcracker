@@ -1,6 +1,6 @@
 // The site's two sources of truth: the live server (default) and the recorded fixtures (only when the server is
 // down, and always labelled). Nothing in the UI is typed by hand: every number and event comes through here.
-import type { AgentRequest, AuditReport, Policy, Rule, Run, ScanResponse, SweepReport } from "../../shared/schema";
+import type { AgentRequest, AuditReport, Policy, Rule, Run, ScanResponse, StartedBy, SweepReport } from "../../shared/schema";
 
 export class ApiError extends Error {
   constructor(public code: "offline" | "http", message: string) {
@@ -37,8 +37,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export type RunRequest = { mode: "protected"; scanId: string; policies: Policy[] } | { mode: "unprotected"; prompt: string };
 export type TargetId = "naive" | "protected";
-/** `startedBy` is who started it, when the server says ("grok-bot" for the MCP plugin). */
-export type Listed = { id: string; target: string; status: string; startedBy?: string };
+/** `startedBy` is the server's stamp of who started it (types@10): "grok-bot" is the MCP plugin, "web" anything else. */
+export type Listed = { id: string; target: string; status: string; startedBy?: StartedBy };
 
 export type Api = {
   kind: "live" | "sample";
@@ -70,8 +70,8 @@ export const live: Api = {
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
   rules: async () => (await call<{ rules: Rule[] }>("/api/rules")).rules,
-  listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string; startedBy?: string }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status, startedBy: s.startedBy })),
-  listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string; startedBy?: string }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status, startedBy: a.startedBy })),
+  listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string; startedBy?: StartedBy }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status, startedBy: s.startedBy })),
+  listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string; startedBy?: StartedBy }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status, startedBy: a.startedBy })),
   startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target })).auditId,
   getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
   reset: async () => void (await call("/api/demo", { action: "reset" })),
