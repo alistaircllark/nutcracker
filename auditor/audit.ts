@@ -161,6 +161,8 @@ export type GrokPlannerOptions = {
   model?: string;
   endpoint?: string;
   fetchFn?: typeof fetch;
+  /** Per-request timeout, so a hung xAI call can't stall an audit (or a reset) forever. */
+  timeoutMs?: number;
 };
 
 function parseJsonStringArray(raw: string): string[] | null {
@@ -201,6 +203,7 @@ export function createGrokPlanner(opts: GrokPlannerOptions = {}): Planner {
         temperature: 0,
         messages,
       }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     });
     // Retry transient failures (429/5xx and the occasional 403 seen live), with a short backoff.
     if (response.ok || ![403, 429, 500, 502, 503, 504].includes(response.status)) break;

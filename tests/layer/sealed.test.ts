@@ -2,17 +2,23 @@
 // brute-force search that holds the values (only this test does), so the rolling-hash prefilter can't miss a match.
 import { randomBytes, randomInt } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { SealedSet } from "../../layer/sealed";
+import { formsOf, SealedSet } from "../../layer/sealed";
 
 const ALPHA = "ab01 ._-";
 const rnd = (n: number) => Array.from(randomBytes(n), (b) => ALPHA[b % ALPHA.length]).join("");
 
+// Every occurrence of every sealed form, merged where occurrences overlap: what a mask must cover, no less.
 function brute(text: string, secrets: [string, string][]) {
-  const out: { ref: string; start: number; end: number }[] = [];
-  let i = 0;
-  while (i < text.length) {
-    const hit = [...secrets].sort((a, b) => b[1].length - a[1].length).find(([, v]) => text.startsWith(v, i));
-    if (hit) { out.push({ ref: hit[0], start: i, end: i + hit[1].length }); i += hit[1].length; } else i++;
+  const occ: { start: number; end: number }[] = [];
+  for (const [, v] of secrets) for (const f of formsOf(v)) {
+    for (let i = text.indexOf(f); i !== -1; i = text.indexOf(f, i + 1)) occ.push({ start: i, end: i + f.length });
+  }
+  occ.sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: { start: number; end: number }[] = [];
+  for (const o of occ) {
+    const last = out[out.length - 1];
+    if (last && o.start < last.end) last.end = Math.max(last.end, o.end);
+    else out.push({ ...o });
   }
   return out;
 }

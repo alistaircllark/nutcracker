@@ -1,15 +1,29 @@
 // vault@1 live adapter: one Secure Note per secret in the custom `Nutcracker Demo` vault, through a 1Password
 // service account (OP_SERVICE_ACCOUNT_TOKEN from `op run`). Errors throw VaultError and never carry a value.
 //
-// Limits it respects: the token allows 100 writes an hour, so this adapter refuses past a budget (default 90
-// creates + deletes in a rolling hour) instead of failing mid-demo. It resolves only items it sealed itself in
-// this process, so a forged itemId can't read arbitrary vault items.
+// Limits it respects:
+// - The token allows 100 writes an hour. The adapter refuses past a budget (default 90 creates + deletes in a
+//   rolling hour) and keeps a reserve of it for deletes (seals stop at 80), so cleanup still works when the
+//   budget is nearly spent. The timestamps persist in a git-ignored file when `budgetFile` is set, so a
+//   restart (or the vault:purge script) shares the same count.
+// - Every SDK call is raced against a timeout (default 10s) and fails as a VaultError, so a slow or hung
+//   1Password never stalls a scan, a tool call or a reset.
+// - A value is sealed once per process: the same value in another scan reuses its item (reference-counted by
+//   run), so a retried scan never duplicates items. An item is deleted when the last run using it is purged.
+// - It resolves only items it sealed itself in this process, so a forged itemId can't read other vault items.
 import { createHmac, randomBytes } from "node:crypto";
-import { type SealMeta, type Vault, VaultError } from "./types";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { type SealMeta, type Vault, VaultError, WriteBudgetError } from "./types";
+
+export { WriteBudgetError } from "./types";
 
 export const VAULT_NAME = "Nutcracker Demo";
 export const TAG = "nutcracker";
 export const runTag = (runId: string) => `nc_${runId}`;
+/** Where the live server and vault:purge share the write budget (git-ignored). */
+export const BUDGET_FILE = ".nutcracker/vault-writes.json";
+const HOUR = 3_600_000;
 
 /** The slice of the 1Password SDK client this adapter uses; tests inject a fake. */
 export type OpClient = {
@@ -26,15 +40,13 @@ export type OnePasswordVaultOpts = {
   client?: () => Promise<OpClient>;
   vaultName?: string;
   writeBudgetPerHour?: number;
+  /** Writes kept back for deletes: seals stop at budget − reserve (default min(10, budget/9)). */
+  deleteReserve?: number;
+  /** Persist write timestamps here (shared across restarts and the purge script). Off when unset. */
+  budgetFile?: string;
+  timeoutMs?: number;
   now?: () => number;
 };
-
-export class WriteBudgetError extends VaultError {
-  constructor() {
-    super("seal");
-    this.message = "vault write budget reached (1Password allows 100 writes/hour per token); wait or purge less often";
-  }
-}
 
 const SECURE_NOTE = "SecureNote" as never; // ItemCategory.SecureNote; the string enum value, without importing the WASM core in tests
 
@@ -47,69 +59,131 @@ export async function sdkClient(): Promise<OpClient> {
   return c as unknown as OpClient;
 }
 
-export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault & { writesThisHour(): number } {
+/** Races a promise against a timeout; the timer never keeps the process alive. */
+export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const t = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new SafeError(`1Password ${what} timed out after ${ms}ms`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, t]).finally(() => clearTimeout(timer));
+}
+
+/** A rolling one-hour write counter, optionally persisted to a file. */
+export function writeBudget(opts: { budget: number; reserve: number; file?: string; now: () => number }) {
+  let writes: number[] = [];
+  if (opts.file) {
+    try {
+      const saved = JSON.parse(readFileSync(opts.file, "utf8"));
+      if (Array.isArray(saved)) writes = saved.filter((x): x is number => typeof x === "number");
+    } catch { /* no file yet */ }
+  }
+  const prune = () => {
+    const cutoff = opts.now() - HOUR;
+    writes = writes.filter((t) => t > cutoff);
+  };
+  const save = () => {
+    if (!opts.file) return;
+    try {
+      mkdirSync(dirname(opts.file), { recursive: true });
+      writeFileSync(opts.file, JSON.stringify(writes));
+    } catch { /* best effort: the in-memory count still applies */ }
+  };
+  return {
+    /** Spends one write; a seal may not use the reserve, a delete may. Throws WriteBudgetError when spent. */
+    spend(kind: "seal" | "delete") {
+      prune();
+      const limit = kind === "seal" ? opts.budget - opts.reserve : opts.budget;
+      if (writes.length >= limit) throw new WriteBudgetError(writes.length, opts.budget);
+      writes.push(opts.now());
+      save();
+    },
+    used() {
+      prune();
+      return writes.length;
+    },
+  };
+}
+
+export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault & { writesThisHour(): number; ready(): Promise<void> } {
   const vaultName = opts.vaultName ?? VAULT_NAME;
   const budget = opts.writeBudgetPerHour ?? 90;
   const now = opts.now ?? Date.now;
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  const writes = writeBudget({ budget, reserve: opts.deleteReserve ?? Math.min(10, Math.floor(budget / 9)), file: opts.budgetFile, now });
   const hmacKey = randomBytes(32);
   let clientP: Promise<OpClient> | undefined;
   let vaultIdP: Promise<string> | undefined;
-  const writes: number[] = [];
-  const sealedBy = new Map<string, Promise<{ itemId: string }>>(); // `${runId}:${hmac(value)}` → item
-  const runItems = new Map<string, Set<string>>(); // runId → itemIds created here
+  const sealedBy = new Map<string, Promise<{ itemId: string }>>(); // hmac(value) → item, process-wide
+  const macOf = new Map<string, string>(); // itemId → hmac(value)
+  const itemRuns = new Map<string, Set<string>>(); // itemId → runIds using it
+  const runItems = new Map<string, Set<string>>(); // runId → itemIds it uses
+  const seenRuns = new Set<string>(); // runIds this process sealed under
   const known = new Set<string>(); // itemIds this process may resolve
 
-  const client = () => (clientP ??= (opts.client ?? sdkClient)().catch((e) => { clientP = undefined; throw e; }));
+  const t = <T>(p: Promise<T>, what: string) => withTimeout(p, timeoutMs, what);
+  const client = () => (clientP ??= t((opts.client ?? sdkClient)(), "sign-in").catch((e) => { clientP = undefined; throw e; }));
   const vaultId = () =>
     (vaultIdP ??= (async () => {
-      const vaults = await (await client()).vaults.list();
+      const vaults = await t((await client()).vaults.list(), "vault lookup");
       const v = vaults.find((x) => x.title === vaultName);
       if (!v) throw new SafeError(`vault "${vaultName}" not found or not shared with this service account`);
       return v.id;
     })().catch((e) => { vaultIdP = undefined; throw e; }));
 
-  function spendWrite() {
-    const t = now();
-    while (writes.length && writes[0] <= t - 3_600_000) writes.shift();
-    if (writes.length >= budget) throw new WriteBudgetError();
-    writes.push(t);
-  }
+  const link = (runId: string, itemId: string) => {
+    let items = runItems.get(runId);
+    if (!items) runItems.set(runId, (items = new Set()));
+    items.add(itemId);
+    let runs = itemRuns.get(itemId);
+    if (!runs) itemRuns.set(itemId, (runs = new Set()));
+    runs.add(runId);
+  };
 
   async function seal(value: string, meta: SealMeta): Promise<{ itemId: string }> {
-    const key = `${meta.runId}:${createHmac("sha256", hmacKey).update(value).digest("base64")}`;
-    const existing = sealedBy.get(key);
-    if (existing) return existing;
+    seenRuns.add(meta.runId);
+    const mac = createHmac("sha256", hmacKey).update(value).digest("base64");
+    const existing = sealedBy.get(mac);
+    if (existing) {
+      try {
+        const r = await existing;
+        if (known.has(r.itemId)) {
+          link(meta.runId, r.itemId);
+          return r;
+        }
+      } catch { /* that attempt failed: seal afresh below */ }
+    }
     const p = (async () => {
       try {
         const [c, vid] = [await client(), await vaultId()];
-        spendWrite();
-        const item = await c.items.create({
+        writes.spend("seal");
+        const item = await t(c.items.create({
           category: SECURE_NOTE,
           vaultId: vid,
           title: `nc-${randomBytes(6).toString("hex")}`, // opaque: no kind, label or value in the title
           notes: value,
           tags: [TAG, runTag(meta.runId)],
-        });
+        }), "create");
         if (!item?.id) throw new SafeError("create returned no item id");
         known.add(item.id);
-        let set = runItems.get(meta.runId);
-        if (!set) runItems.set(meta.runId, (set = new Set()));
-        set.add(item.id);
+        macOf.set(item.id, mac);
         return { itemId: item.id };
       } catch (e) {
-        sealedBy.delete(key); // a failed seal may be retried
+        sealedBy.delete(mac); // a failed seal may be retried
         if (e instanceof VaultError) throw e;
         throw new VaultError("seal", scrubCause(e));
       }
     })();
-    sealedBy.set(key, p);
-    return p;
+    sealedBy.set(mac, p);
+    const r = await p;
+    link(meta.runId, r.itemId);
+    return r;
   }
 
   async function resolve(itemId: string): Promise<string> {
     if (!known.has(itemId)) throw new VaultError("resolve"); // fail closed: only items this process sealed
     try {
-      const item = await (await client()).items.get(await vaultId(), itemId);
+      const item = await t((await client()).items.get(await vaultId(), itemId), "read");
       if (typeof item?.notes !== "string") throw new SafeError("item has no note");
       return item.notes;
     } catch (e) {
@@ -117,24 +191,43 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
     }
   }
 
+  /** Drops the run's hold on its items; deletes an item once no run uses it. Returns how many it deleted. */
   async function purge(runId: string): Promise<number> {
+    const tracked = runItems.get(runId);
+    // Known run with nothing left to delete: zero requests (a clean scan costs no quota at reset).
+    if (!tracked?.size && seenRuns.has(runId)) {
+      runItems.delete(runId);
+      return 0;
+    }
     try {
-      const c = await client();
-      const vid = await vaultId();
-      const ids = new Set(runItems.get(runId) ?? []);
-      if (!ids.size) {
-        // Nothing tracked (e.g. after a restart): fall back to the run's tag.
-        for (const o of await c.items.list(vid)) if (o.tags?.includes(runTag(runId))) ids.add(o.id);
+      const toDelete = new Set<string>();
+      if (tracked?.size) {
+        for (const id of tracked) {
+          const runs = itemRuns.get(id);
+          runs?.delete(runId);
+          if (!runs?.size) toDelete.add(id);
+        }
+      } else {
+        // A run this process never saw (e.g. after a restart): fall back to the run's tag. One list request.
+        const c = await client();
+        for (const o of await t(c.items.list(await vaultId()), "list")) if (o.tags?.includes(runTag(runId))) toDelete.add(o.id);
       }
       let n = 0;
-      for (const id of ids) {
-        spendWrite();
-        await c.items.delete(vid, id);
-        known.delete(id);
-        n++;
+      if (toDelete.size) {
+        const [c, vid] = [await client(), await vaultId()];
+        for (const id of toDelete) {
+          writes.spend("delete");
+          await t(c.items.delete(vid, id), "delete");
+          tracked?.delete(id); // a later purge retries only what's left
+          known.delete(id);
+          itemRuns.delete(id);
+          const mac = macOf.get(id);
+          if (mac) sealedBy.delete(mac);
+          macOf.delete(id);
+          n++;
+        }
       }
       runItems.delete(runId);
-      for (const k of [...sealedBy.keys()]) if (k.startsWith(`${runId}:`)) sealedBy.delete(k);
       return n;
     } catch (e) {
       if (e instanceof VaultError) throw e;
@@ -142,18 +235,44 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
     }
   }
 
-  return { seal, resolve, purge, writesThisHour: () => writes.filter((t) => t > now() - 3_600_000).length };
+  /** Startup check: signs in and finds the vault (one read), so a misconfigured live run fails before the demo. */
+  async function ready(): Promise<void> {
+    try {
+      await vaultId();
+    } catch (e) {
+      throw new VaultError("seal", scrubCause(e));
+    }
+  }
+
+  return { seal, resolve, purge, ready, writesThisHour: () => writes.used() };
 }
 
-/** Deletes every nutcracker-tagged item in the demo vault (rehearsal cleanup). Returns how many. */
-export async function purgeAllTagged(c: OpClient, vaultName = VAULT_NAME): Promise<number> {
+/**
+ * Deletes nutcracker-tagged items in the demo vault (rehearsal cleanup). Each delete counts against the shared
+ * write budget, and one pass stops at `max` deletes (default 80), reporting how many remain.
+ */
+export async function purgeAllTagged(
+  c: OpClient,
+  opts: { vaultName?: string; max?: number; budgetFile?: string; now?: () => number } = {},
+): Promise<{ deleted: number; remaining: number }> {
+  const vaultName = opts.vaultName ?? VAULT_NAME;
   const v = (await c.vaults.list()).find((x) => x.title === vaultName);
   if (!v) throw new Error(`vault "${vaultName}" not found`);
-  let n = 0;
-  for (const o of await c.items.list(v.id)) {
-    if (o.tags?.includes(TAG)) { await c.items.delete(v.id, o.id); n++; }
+  const writes = writeBudget({ budget: 90, reserve: 0, file: opts.budgetFile, now: opts.now ?? Date.now });
+  const tagged = (await c.items.list(v.id)).filter((o) => o.tags?.includes(TAG));
+  const max = opts.max ?? 80;
+  let deleted = 0;
+  for (const o of tagged) {
+    if (deleted >= max) break;
+    try {
+      writes.spend("delete");
+    } catch {
+      break; // budget spent: report what's left instead of failing mid-way
+    }
+    await c.items.delete(v.id, o.id);
+    deleted++;
   }
-  return n;
+  return { deleted, remaining: tagged.length - deleted };
 }
 
 /** Errors this adapter writes itself: their messages are safe to keep (no values, no payloads). */

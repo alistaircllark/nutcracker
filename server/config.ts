@@ -3,7 +3,7 @@
 import type { Providers } from "shared/schema";
 import { fixturePlanner, grokPlanner, type Planner } from "../auditor/audit";
 import { createGrokModel } from "../targets/grok-model";
-import { createOnePasswordVault } from "../layer/vault/onepassword";
+import { BUDGET_FILE, createOnePasswordVault } from "../layer/vault/onepassword";
 import { createFixtureModel } from "../targets/fixture-model";
 import { createRules, type RulesEngine } from "../layer/rules";
 import { createFixtureTools } from "../tools/fixture";
@@ -37,13 +37,23 @@ export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.e
   return {
     rules,
     detect: async (text) => rules.detect(text),
-    vault: providers.vault === "1password" ? createOnePasswordVault() : createFixtureVault(),
+    vault: providers.vault === "1password" ? createOnePasswordVault({ budgetFile: BUDGET_FILE }) : createFixtureVault(),
     model: providers.model === "grok" ? createGrokModel({ model: env.NC_GROK_MODEL || undefined }) : createFixtureModel(),
     tools: createFixtureTools().tools,
     // sweep@2: set only when NC_SWEEPER is (validated, no silent fallback); without it the layer reports "fixture".
     sweeper: env.NC_SWEEPER ? { provider: sweeperFromEnv(env), run: sweep } : undefined,
     providers,
+    maxModelCalls: maxModelCallsFromEnv(env),
   };
+}
+
+/** NC_MAX_MODEL_CALLS: the per-run runaway guard (default 20, 1–100). Not a cost limit. */
+export function maxModelCallsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const v = env.NC_MAX_MODEL_CALLS;
+  if (v === undefined || v === "") return 20;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error(`NC_MAX_MODEL_CALLS must be an integer from 1 to 100 (got ${v})`);
+  return n;
 }
 
 /** NC_AUDITOR picks the auditor's planner: alistair's Grok planner or the fixed fixture order. */

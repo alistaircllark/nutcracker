@@ -17,3 +17,12 @@ export class VaultError extends Error {
     this.name = "VaultError";
   }
 }
+
+/** The vault refused a write to stay under the token's hourly limit. Distinct from "vault unavailable". */
+export class WriteBudgetError extends VaultError {
+  constructor(readonly used: number, readonly budget: number) {
+    super("seal");
+    this.name = "WriteBudgetError";
+    this.message = `1Password write budget reached (${used}/${budget} this hour; the token allows 100): wait, or purge less often`;
+  }
+}

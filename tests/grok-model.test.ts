@@ -100,6 +100,12 @@ describe("grok model adapter (offline)", () => {
     expect(f.calls).toHaveLength(2);
   });
 
+  it("returns a call to a tool it wasn't offered, so the layer denies it as an unknown tool", async () => {
+    const f = fakeFetch([ok(toolMsg("rm_rf", {}))]);
+    const res = await createGrokModel({ fetchFn: f.fn, apiKey: () => KEY }).next(req);
+    expect(res.step).toEqual({ kind: "tool", tool: "rm_rf", args: {} });
+  });
+
   it("throws on malformed responses instead of guessing", async () => {
     const cases = [
       new Response("not json", { status: 200 }),
@@ -107,7 +113,6 @@ describe("grok model adapter (offline)", () => {
       ok({ role: "assistant", content: null }),
       ok(toolMsg("deploy", "{not json")),
       ok(toolMsg("deploy", "[1,2]")),
-      ok(toolMsg("rm_rf", {})),
       ok({ role: "assistant", tool_calls: [{ function: { arguments: "{}" } }] }),
     ];
     for (const r of cases) {

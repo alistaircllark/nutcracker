@@ -1,5 +1,6 @@
 // api@1 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
@@ -9,7 +10,22 @@ import type { Agents } from "../targets/agents";
 import { type RulesEngine, RuleError } from "../layer/rules";
 import { log } from "./log";
 
-export type AppParts = { rules?: RulesEngine; sweeps?: Sweeps; agents?: Agents };
+export type AppParts = { rules?: RulesEngine; sweeps?: Sweeps; agents?: Agents; allowedOrigins?: string[]; allowedHosts?: string[] };
+
+const list = (v: string | undefined) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/** Origins a browser may call the API from: the Vite dev server and the API itself, plus NC_ALLOWED_ORIGINS. */
+export function defaultAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const local = ["localhost", "127.0.0.1"].flatMap((h) => [5173, 8787].map((p) => `http://${h}:${p}`));
+  return [...local, ...list(env.NC_ALLOWED_ORIGINS)];
+}
+
+/** Host names the API answers to (DNS-rebinding guard): loopback, NC_HOST when it names a host, NC_ALLOWED_HOSTS. */
+export function defaultAllowedHosts(env: NodeJS.ProcessEnv = process.env): string[] {
+  const bound = env.NC_HOST && !["0.0.0.0", "::"].includes(env.NC_HOST) ? [env.NC_HOST] : [];
+  return ["localhost", "127.0.0.1", "[::1]", ...bound, ...list(env.NC_ALLOWED_HOSTS)];
+}
 
 export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   const app = new Hono();
@@ -18,6 +34,22 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
     await next();
     c.header("Cache-Control", "no-store");
   });
+
+  // Cross-site and rebinding guards: the API has no login, so it only answers to its own hosts and origins,
+  // and a POST must be JSON (a text/plain form post from another page can't be sent without a preflight).
+  const origins = new Set(parts.allowedOrigins ?? defaultAllowedOrigins());
+  const hosts = new Set(parts.allowedHosts ?? defaultAllowedHosts());
+  app.use("/api/*", async (c, next) => {
+    const host = (c.req.header("host") ?? new URL(c.req.url).host).replace(/:\d+$/, "");
+    if (!hosts.has(host)) return c.json({ error: "host not allowed" }, 403);
+    const origin = c.req.header("origin");
+    if (origin && !origins.has(origin)) return c.json({ error: "origin not allowed" }, 403);
+    if (c.req.method === "POST" && !/^application\/json\b/i.test(c.req.header("content-type") ?? "")) {
+      return c.json({ error: "content-type must be application/json" }, 415);
+    }
+    await next();
+  });
+  app.use("/api/*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: `body too large (max ${MAX_BODY_BYTES / 1024} KB)` }, 413) }));
 
   app.onError((err, c) => {
     if (err instanceof LayerError || err instanceof RuleError) return c.json({ error: err.message }, err.status);
@@ -67,16 +99,16 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   });
   app.post("/api/demo", async (c) => {
     await body(c.req.raw, DemoRequest);
-    await audits.settle();
-    await parts.sweeps?.settle();
-    audits.clear();
+    audits.clear(); // cancels running audits; never waits on them, so a hung model call can't hang reset
+    // A sweep can't be cancelled mid-seal (it would leave half-rewritten memory): wait for it, but never forever.
+    if (parts.sweeps) await Promise.race([parts.sweeps.settle(), new Promise((r) => setTimeout(r, 5_000).unref())]);
     parts.sweeps?.clear();
     parts.agents?.reset();
     parts.rules?.reset();
     try {
       await layer.reset();
-    } catch {
-      throw new LayerError(503, "reset cleared local state, but purging vault items failed");
+    } catch (e) {
+      throw new LayerError(503, e instanceof LayerError ? e.message : "reset cleared local state, but purging vault items failed");
     }
     return c.json({ ok: true as const });
   });

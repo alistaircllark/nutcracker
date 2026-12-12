@@ -21,7 +21,7 @@ This README is the quick start; if it disagrees with `CONTRACT.md`, the contract
 
 ```bash
 npm install
-npm run dev          # server on http://localhost:8787, all providers = fixture
+npm run dev          # fixture dev loop: http://127.0.0.1:8787, every provider = fixture, restarts on save
 ./check              # what must pass before anything goes to main
 ```
 
@@ -34,19 +34,25 @@ Credentials come from the team 1Password Environment `santa-elf` and are never i
 `op run` needs the Environment's **ID**, not its name:
 
 ```bash
-op run --environment <santa-elf ID> -- npm run dev:live   # Grok + 1Password + Grok sweeper/auditor
+op run --environment <santa-elf ID> -- npm run dev:live   # THE presenting command: all live, no file watching
 op run --environment <santa-elf ID> -- npm run smoke:grok  # one Grok tool call
 op run --environment <santa-elf ID> -- npm run smoke:vault # one seal → read → delete
-op run --environment <santa-elf ID> -- npm run vault:purge # delete all nutcracker items after rehearsals
+op run --environment <santa-elf ID> -- npm run vault:purge # delete nutcracker items after rehearsals (≤80 per pass)
 ```
 
 Get the ID with `op environment list`. The service account can only read and write items in the
-`Nutcracker Demo` vault, about 1,000 requests a day for the whole account and 100 writes an hour (the adapter
-stops at 90), so **develop on fixtures** and use live only for smoke tests and rehearsals.
+`Nutcracker Demo` vault, about 1,000 requests a day for the whole account and 100 writes an hour. The adapter
+stops seals at 80 and deletes at 90 writes an hour (a distinct "write budget reached" error, not "vault
+unavailable"); the count persists in `.nutcracker/vault-writes.json` (git-ignored) across restarts and the purge
+script. `dev:live` checks the vault once at startup and exits with a clear error if it can't reach it.
+**Develop on fixtures** and use live only for smoke tests and rehearsals.
+
+Don't present from `npm run dev`: it restarts on every file save, and a restart drops runs, sweeps and audits.
 
 ### Provider switches
 
-Each must be set explicitly; there's no silent fallback to fixture. `npm run dev` sets them all to `fixture`.
+Each must be set explicitly; there's no silent fallback to fixture. `npm run dev` sets them all to `fixture` and
+`npm run dev:live` sets them all live, outright (an `NC_*` already in your shell doesn't half-apply).
 
 | Var | Values | What it picks |
 |---|---|---|
@@ -55,6 +61,13 @@ Each must be set explicitly; there's no silent fallback to fixture. `npm run dev
 | `NC_SWEEPER` | `grok` \| `fixture` | the sweeper |
 | `NC_AUDITOR` | `grok` \| `fixture` | the auditor's attack planner |
 | `NC_GROK_MODEL` | default `grok-4.7` | xAI model for the target agent |
+| `NC_MAX_MODEL_CALLS` | default `20` (1–100) | per-run runaway guard on model calls |
+| `NC_HOST` | default `127.0.0.1` | bind address; `0.0.0.0` to serve the UI on another laptop |
+| `NC_ALLOWED_ORIGINS` | comma list | extra browser origins allowed to call the API (with `NC_HOST`) |
+| `NC_ALLOWED_HOSTS` | comma list | extra `Host` names the API answers to |
+
+The API has no login, so by default it answers only on loopback, only to `localhost`/`127.0.0.1` hosts, only to
+browser origins `:5173`/`:8787` on those hosts, only to `application/json` POSTs, and only to bodies up to 64 KB.
 
 Live modes need `XAI_API_KEY` and/or `OP_SERVICE_ACCOUNT_TOKEN` (both injected by `op run`); the server refuses
 to start without them.

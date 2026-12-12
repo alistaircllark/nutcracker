@@ -3,3 +3,19 @@ dist/
 .env
 .env.*
 *.log
+# Local agent and tooling state (never committed)
+.claude/worktrees/
+.claude/*.local.*
+CLAUDE.local.md
+# Secrets and credential files, in case one is ever written locally
+.envrc
+*.env
+op.env
+.op/
+secrets.json
+*.pem
+# Runtime state (the vault write budget) and build caches
+.nutcracker/
+coverage/
+.vite/
+.DS_Store

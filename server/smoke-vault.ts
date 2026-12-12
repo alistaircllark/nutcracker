@@ -1,4 +1,5 @@
-// Smoke test: ONE live 1Password seal → resolve → purge in the Nutcracker Demo vault (3 requests, 2 writes).
+// Smoke test: ONE live 1Password seal → resolve → purge in the Nutcracker Demo vault: 4 requests (vault lookup,
+// create, read, delete) of which 2 are writes, plus the SDK's own sign-in.
 // Prints only whether the value round-tripped. Run: op run --environment <id> -- npm run smoke:vault
 import { randomBytes } from "node:crypto";
 import { createOnePasswordVault } from "../layer/vault/onepassword";

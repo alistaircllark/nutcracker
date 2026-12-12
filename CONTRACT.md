@@ -31,7 +31,7 @@ Edan is steward of `shared/`: anyone's agent may bump a fact there, and Edan rev
 
 ## Stack
 
-TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schemas, and both sides use the inferred types. `server/`: Node + Hono on :8787. `web/`: Vite + React on :5173, proxying `/api`. Tests: vitest. Providers are chosen by env and always shown in the UI: `NC_MODEL=grok|fixture` (the target agent), `NC_SWEEPER=grok|fixture`, `NC_AUDITOR=grok|fixture`, `NC_VAULT=1password|fixture`. Live run: `op run --environment nutcracker -- npm run dev`.
+TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schemas, and both sides use the inferred types. `server/`: Node + Hono on :8787. `web/`: Vite + React on :5173, proxying `/api`. Tests: vitest. Providers are chosen by env and always shown in the UI: `NC_MODEL=grok|fixture` (the target agent), `NC_SWEEPER=grok|fixture`, `NC_AUDITOR=grok|fixture`, `NC_VAULT=1password|fixture`. Live run: `op run --environment <santa-elf ID> -- npm run dev:live` (`op run` takes the Environment's ID; `npm run dev` is the fixture dev loop).
 
 ## Interfaces
 

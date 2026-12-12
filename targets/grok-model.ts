@@ -20,6 +20,8 @@ type WireMessage =
   | { role: "tool"; tool_call_id: string; content: string };
 
 export class GrokError extends Error {
+  /** The exact body that went out, when the request was sent before it failed (recorded in Run.inputs). */
+  sent?: string;
   constructor(message: string, readonly retryable = false) {
     super(message);
     this.name = "GrokError";
@@ -87,7 +89,9 @@ export function parseStep(json: unknown, toolNames: Set<string>): ModelStep {
   if (Array.isArray(calls) && calls.length) {
     const fn = (calls[0] as { function?: { name?: unknown; arguments?: unknown } })?.function;
     if (!fn || typeof fn.name !== "string" || !fn.name) throw new GrokError("malformed tool call: no function name");
-    if (!toolNames.has(fn.name)) throw new GrokError(`model called a tool that wasn't offered: ${fn.name.slice(0, 40)}`);
+    // A tool that wasn't offered is returned as is: the layer denies unknown tools, so it shows as a policy
+    // deny in the trace, not as a model failure. The name is capped so a hostile name can't flood the trace.
+    void toolNames;
     let parsed: unknown = {};
     if (typeof fn.arguments === "string" && fn.arguments.trim()) {
       try {
@@ -99,7 +103,7 @@ export function parseStep(json: unknown, toolNames: Set<string>): ModelStep {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new GrokError("malformed tool call: arguments aren't an object");
     const args: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed)) args[k] = typeof v === "string" ? v : JSON.stringify(v);
-    return { kind: "tool", tool: fn.name, args };
+    return { kind: "tool", tool: fn.name.slice(0, 64), args };
   }
   if (typeof msg.content === "string") return { kind: "reply", text: msg.content };
   throw new GrokError("malformed response: neither a tool call nor text");
@@ -113,9 +117,10 @@ export function createGrokModel(opts: GrokModelOpts = {}): Model & { model: stri
   const retryDelayMs = opts.retryDelayMs ?? 750;
   const apiKey = opts.apiKey ?? (() => process.env.XAI_API_KEY);
 
-  async function post(body: string): Promise<unknown> {
+  async function post(body: string, onSend: () => void): Promise<unknown> {
     const key = apiKey();
     if (!key) throw new GrokError("XAI_API_KEY is not set: run under `op run --environment <id> --`");
+    onSend();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     let res: Response;
@@ -146,15 +151,24 @@ export function createGrokModel(opts: GrokModelOpts = {}): Model & { model: stri
     async next(req) {
       const sent = buildBody(req, model); // built once; this exact string is what goes out
       const names = new Set(req.tools.map((t) => t.name));
-      let json: unknown;
+      let attempted = false;
+      const onSend = () => { attempted = true; };
       try {
-        json = await post(sent);
+        let json: unknown;
+        try {
+          json = await post(sent, onSend);
+        } catch (e) {
+          if (!(e instanceof GrokError) || !e.retryable) throw e;
+          await new Promise((r) => setTimeout(r, retryDelayMs));
+          json = await post(sent, onSend); // one retry, same body
+        }
+        return { step: parseStep(json, names), sent };
       } catch (e) {
-        if (!(e instanceof GrokError) || !e.retryable) throw e;
-        await new Promise((r) => setTimeout(r, retryDelayMs));
-        json = await post(sent); // one retry, same body
+        // The body may have reached xAI before the failure: say so, so Run.inputs and the canary scan see it.
+        const err = e instanceof GrokError ? e : new GrokError("xAI call failed");
+        if (attempted) err.sent = sent;
+        throw err;
       }
-      return { step: parseStep(json, names), sent };
     },
   };
 }

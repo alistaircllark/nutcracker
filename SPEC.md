@@ -33,7 +33,7 @@ Two parts, one story:
 5. **Intercept tool calls.** For each ref in a tool call's args: if the policy allows that exact `tool.param` (a ref in `deploy.service` is not `deploy.api_key`), `vault.resolve` it and hand the tool the real value; if not, **deny the whole call**, emit a `deny` event, and return "denied by policy" to the model. A model retry never overrides a denial. Unknown refs fail closed.
 6. **Scrub.** Before a tool result goes back to the model, replace any sealed value that appears in it with its ref (`scrub` event).
 7. **Egress check.** Before returning the reply, scan it for any sealed value or new secret; mask it and log an `egress` event.
-8. **Bound the loop.** At most 6 model calls per run. Stop on a reply.
+8. **Bound the loop.** At most 20 model calls per run (`NC_MAX_MODEL_CALLS`), a runaway guard, not a cost limit. Stop on a reply.
 
 **Unprotected mode** runs the same agent and tools with the raw prompt and no checks, so the comparison is honest. It uses only the run's canary secrets, never real ones.
 

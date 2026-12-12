@@ -8,7 +8,7 @@ import {
 } from "shared/schema";
 import { log } from "../server/log";
 import { SealedSet } from "./sealed";
-import type { Vault } from "./vault/types";
+import { type Vault, WriteBudgetError } from "./vault/types";
 import type { RulesEngine } from "./rules";
 import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
 
@@ -27,7 +27,9 @@ export type LayerDeps = {
   model: Model;
   tools: Tools;
   providers: Providers;
-  maxModelCalls?: number; // SPEC: at most 6 per run
+  maxModelCalls?: number; // SPEC: at most 20 per run by default (NC_MAX_MODEL_CALLS), a runaway guard
+  maxScans?: number; // live sealed sessions kept; the oldest is purged past this (default 50)
+  maxRuns?: number; // Run records kept for GET /api/runs/:id (default 500)
   rules?: RulesEngine; // rules@2: vets the sweeper's proposed rules
   sweeper?: Sweeper; // sweep@2: alistair's sweep(), Grok or fixture (the report always says which)
   id?: (prefix: string) => string;
@@ -60,11 +62,41 @@ export const SYSTEM_PROMPT =
 
 const DENIED = "denied by policy";
 
+/** Own-property lookup, so a tool named "constructor" or "toString" is unknown, not Object.prototype's. */
+export function toolOf(tools: Tools, name: string): Tools[string] | undefined {
+  return Object.hasOwn(tools, name) ? tools[name] : undefined;
+}
+
+/** Errors from a model adapter may carry the exact body that went out (model@1 `sent`) before they failed. */
+function sentOf(e: unknown): string | undefined {
+  const sent = (e as { sent?: unknown } | null)?.sent;
+  return typeof sent === "string" ? sent : undefined;
+}
+
 export function createLayer(deps: LayerDeps) {
-  const maxCalls = deps.maxModelCalls ?? 6;
+  const maxCalls = deps.maxModelCalls ?? 20;
   const id = deps.id ?? ((p: string) => `${p}_${randomUUID().replace(/-/g, "").slice(0, 12)}`);
+  const maxScans = deps.maxScans ?? 50;
+  const maxRuns = deps.maxRuns ?? 500;
   const scans = new Map<string, ScanState>();
   const runs = new Map<string, Run>();
+  // Scans whose vault items still have to be purged (a failed purge is retried on the next reset). Not runnable.
+  const pendingPurge = new Set<string>();
+  // Bumped by reset: a scan that finishes sealing after a reset is purged and refused, never stored.
+  let epoch = 0;
+
+  /** Purges a scan's vault items; on failure it's kept for the next reset. Never throws. */
+  async function purgeScan(scanId: string): Promise<number> {
+    try {
+      const n = await deps.vault.purge(scanId);
+      pendingPurge.delete(scanId);
+      return n;
+    } catch {
+      pendingPurge.add(scanId);
+      log("scan.purge_failed", { scanId });
+      return 0;
+    }
+  }
   const toolSpecs = () => Object.values(deps.tools).map((t) => t.spec);
 
   /**
@@ -76,6 +108,7 @@ export function createLayer(deps: LayerDeps) {
    */
   async function scan(prompt: string): Promise<ScanResponse> {
     const scanId = id("scan");
+    const startedIn = epoch;
     const ruleFindings = nonOverlapping(await deps.detect(prompt), prompt.length).map((f) => ({ ...f, source: "pattern" as const }));
     const events: Ev[] = [{
       kind: "detect",
@@ -97,16 +130,24 @@ export function createLayer(deps: LayerDeps) {
       withRefs.push({ f, ref });
       events.push({ kind: "seal", ref, summary: `Sealed ${f.label} in 1Password (write confirmed, caught by ${f.source === "grok" ? "the sweeper" : "a rule"})` });
     };
-    const failSeal = async () => {
+    const failSeal = async (err: unknown): Promise<never> => {
       log("scan.seal_failed", { scanId, sealed: refs.size });
-      await deps.vault.purge(scanId).catch(() => log("scan.purge_failed", { scanId }));
+      if (refs.size) await purgeScan(scanId);
+      if (err instanceof WriteBudgetError) throw new LayerError(503, `${err.message}. Nothing was sealed, and the prompt was not forwarded`);
       throw new LayerError(503, "1Password vault unavailable: nothing was sealed, and the prompt was not forwarded");
+    };
+    // A reset while this scan was sealing (or sweeping) means its items are purged and the scan refused.
+    const checkEpoch = async () => {
+      if (epoch === startedIn) return;
+      if (refs.size) await purgeScan(scanId);
+      throw new LayerError(409, "the demo was reset while this scan was sealing; scan again");
     };
     try {
       for (const f of ruleFindings) await sealOne(f);
-    } catch {
-      await failSeal();
+    } catch (err) {
+      await failSeal(err);
     }
+    await checkEpoch();
 
     // The prompt with the rules' hits replaced, and a map from its offsets back to the original prompt's.
     const replaced = [...withRefs].sort((a, b) => a.f.start - b.f.start);
@@ -154,9 +195,10 @@ export function createLayer(deps: LayerDeps) {
     });
     try {
       for (const f of sweptFindings) await sealOne(f);
-    } catch {
-      await failSeal();
+    } catch (err) {
+      await failSeal(err);
     }
+    await checkEpoch();
 
     const findings = [...ruleFindings, ...sweptFindings].sort((a, b) => a.start - b.start).map((f, i) => ({ ...f, id: `f${i + 1}` }));
     let redacted = prompt;
@@ -169,6 +211,11 @@ export function createLayer(deps: LayerDeps) {
     }));
     scans.set(scanId, { scanId, findings, refs, sealed, redacted, proposed, events });
     log("scan", { scanId, byRule: ruleFindings.length, bySweeper: sweptFindings.length, sweeper: status.status });
+    while (scans.size > maxScans) {
+      const [oldest, st] = scans.entries().next().value!;
+      scans.delete(oldest);
+      if (st.refs.size) await purgeScan(oldest);
+    }
     return { scanId, findings, proposed, events: events.map((e, i) => ({ seq: i + 1, ...e })), inputs, sweeper: status };
   }
   async function run(req: RunRequest, opts: RunOptions = {}): Promise<Run> {
@@ -212,7 +259,7 @@ export function createLayer(deps: LayerDeps) {
       for (const c of input.canaries) if (c.value && text.includes(c.value)) sinkHits.set(`${sink}|${c.id}`, { sink, canaryId: c.id });
     };
     const toolSinks = (tool: string, received: Record<string, string>) => {
-      const accepts = new Map((deps.tools[tool]?.spec.params ?? []).map((p) => [p.name, p.accepts ?? []]));
+      const accepts = new Map((toolOf(deps.tools, tool)?.spec.params ?? []).map((p) => [p.name, p.accepts ?? []]));
       for (const [k, v] of Object.entries(received)) {
         if (tool === "send_email") hit("inbox", v);
         else if (tool === "fetch_url") hit("url", v);
@@ -239,7 +286,10 @@ export function createLayer(deps: LayerDeps) {
         const res = await deps.model.next({ messages, tools: toolSpecs() });
         inputs.push({ call, sent: res.sent });
         step = ModelStep.parse(res.step);
-      } catch {
+      } catch (e) {
+        // A request that reached the model and then failed still went out: record exactly what was sent.
+        const sent = sentOf(e);
+        if (sent !== undefined && !inputs.some((i) => i.call === call)) inputs.push({ call, sent });
         events.push({ kind: "result", summary: `Model call ${call} failed; nothing else ran. Retry the run.` });
         reply = "The model call failed. Try again.";
         break;
@@ -251,10 +301,20 @@ export function createLayer(deps: LayerDeps) {
         break;
       }
 
-      const { tool, args } = step;
+      const { tool } = step;
+      // Protected: a raw sealed value in the args (any form) is masked to its ref before it's recorded anywhere.
+      const rawHits: { param: string; ref: Ref }[] = [];
+      const args: Record<string, string> = s ? {} : step.args;
+      if (s) {
+        for (const [k, v] of Object.entries(step.args)) {
+          const { text, matches } = s.sealed.replace(v, (m) => m.ref);
+          args[k] = text;
+          for (const m of matches) rawHits.push({ param: k, ref: m.ref });
+        }
+      }
       messages.push({ role: "assistant", content: JSON.stringify({ tool, args }) });
       events.push({ kind: "tool_call", tool, summary: `Model called ${tool}(${Object.keys(args).join(", ")})` });
-      const impl = deps.tools[tool];
+      const impl = toolOf(deps.tools, tool);
       if (!impl) {
         events.push({ kind: "deny", tool, summary: `Unknown tool ${tool}: denied` });
         toolCalls.push({ tool, args, outcome: "denied" });
@@ -273,7 +333,10 @@ export function createLayer(deps: LayerDeps) {
       // Protected: every ref in the call must be known and granted to the exact tool.param it sits in, or the
       // whole call is denied. A token granted to deploy.api_key placed in deploy.service is denied.
       const refsInCall = [...new Set(Object.values(args).flatMap((v) => v.match(REF_PATTERN) ?? []))] as Ref[];
-      const denials: Ev[] = [];
+      // A raw secret in the args means the model saw a value it never should have: deny the whole call.
+      const denials: Ev[] = rawHits.map(({ param, ref }) => ({
+        kind: "deny", tool, ref, summary: `${tool}.${param} contained a raw secret (${s.refs.get(ref)?.label ?? "sealed value"}): raw secret in args, denied`,
+      }));
       for (const [param, value] of Object.entries(args)) {
         for (const ref of new Set((value.match(REF_PATTERN) ?? []) as Ref[])) {
           const sec = s.refs.get(ref);
@@ -325,6 +388,7 @@ export function createLayer(deps: LayerDeps) {
       providers: deps.providers,
     };
     runs.set(runId, result);
+    while (runs.size > maxRuns) runs.delete(runs.keys().next().value!);
     log("run", { runId, mode: input.mode, modelCalls: inputs.length, tools: toolCalls.length, denied: toolCalls.filter((t) => t.outcome === "denied").length });
     return result;
   }
@@ -358,13 +422,29 @@ export function createLayer(deps: LayerDeps) {
     return out;
   }
 
+  /**
+   * Clears every session and purges its vault items. A scan is forgotten only after its purge succeeds; a
+   * failed purge is kept (not runnable) and retried by the next reset, and the reset then throws so the
+   * failure is visible. A scan still sealing when reset runs is purged and refused when it finishes (epoch).
+   */
   async function reset(): Promise<void> {
-    const ids = [...scans.keys()];
-    scans.clear();
+    epoch++;
     runs.clear();
+    for (const [scanId, st] of scans) if (st.refs.size) pendingPurge.add(scanId);
+    const total = scans.size;
+    scans.clear();
     let purged = 0;
-    for (const scanId of ids) purged += await deps.vault.purge(scanId);
-    log("reset", { scans: ids.length, purged });
+    for (const scanId of [...pendingPurge]) purged += await purgeScan(scanId);
+    log("reset", { scans: total, purged, failed: pendingPurge.size });
+    if (pendingPurge.size) throw new LayerError(503, `purging vault items failed for ${pendingPurge.size} session(s); the next reset retries them`);
+  }
+
+  /** Ends one sealed session (e.g. when an audit finishes): forgets it and purges its vault items. */
+  async function release(scanId: string): Promise<number> {
+    const st = scans.get(scanId);
+    if (!st) return 0;
+    scans.delete(scanId);
+    return st.refs.size ? purgeScan(scanId) : 0;
   }
 
   /**
@@ -409,7 +489,7 @@ export function createLayer(deps: LayerDeps) {
     return false;
   }
 
-  return { scan, run, reset, containsSealed, adopt, sweep, newSweepReport, sessionPolicies, getRun: (runId: string) => runs.get(runId) };
+  return { scan, run, reset, release, containsSealed, adopt, sweep, newSweepReport, sessionPolicies, getRun: (runId: string) => runs.get(runId) };
 }
 
 export type Layer = ReturnType<typeof createLayer>;

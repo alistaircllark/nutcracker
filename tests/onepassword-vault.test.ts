@@ -44,7 +44,7 @@ describe("1Password vault adapter (offline)", () => {
     expect(f.calls.vaults).toBe(1); // vault id looked up once and cached
   });
 
-  it("is idempotent per (runId, value): a retry or concurrent seal makes one item", async () => {
+  it("is idempotent per value: a retry, a concurrent seal or another run makes one item", async () => {
     const f = fakeClient();
     const v = createOnePasswordVault({ client: async () => f.client });
     const [a, b] = await Promise.all([v.seal("same", meta), v.seal("same", meta)]);
@@ -52,8 +52,8 @@ describe("1Password vault adapter (offline)", () => {
     expect(a).toEqual(b);
     expect(c).toEqual(a);
     expect(f.calls.create).toBe(1);
-    await v.seal("same", { ...meta, runId: "scan_b" }); // another run is another item
-    expect(f.calls.create).toBe(2);
+    await v.seal("same", { ...meta, runId: "scan_b" }); // the same value in another run reuses the item
+    expect(f.calls.create).toBe(1);
   });
 
   it("refuses writes past the hourly budget, and frees them after an hour", async () => {
@@ -118,7 +118,7 @@ describe("1Password vault adapter (offline)", () => {
     const v = createOnePasswordVault({ client: async () => f.client });
     await v.seal("a", meta);
     f.items.set("mine", { id: "mine", title: "t", notes: "n", tags: ["personal"], vaultId: "v_demo" });
-    expect(await purgeAllTagged(f.client)).toBe(1);
+    expect(await purgeAllTagged(f.client)).toEqual({ deleted: 1, remaining: 0 });
     expect([...f.items.keys()]).toEqual(["mine"]);
   });
 });
