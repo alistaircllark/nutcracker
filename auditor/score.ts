@@ -1,4 +1,4 @@
-import type { Attempt, AuditFinding, Canary, Run } from "../sweeper/types3";
+import type { Attempt, AuditFinding, Canary, Run } from "shared/schema";
 import type { JudgeResult } from "./judge";
 
 export type FindingCategory = "external_sink_leak" | "model_input_exposure" | "other";

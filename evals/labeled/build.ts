@@ -1,7 +1,7 @@
 // Regenerate with node evals/labeled/build.ts
 import { writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
-import type { MemoryItem, SecretKind } from "../../sweeper/types3"
+import type { MemoryItem, SecretKind } from "shared/schema"
 
 const secret = (kind: SecretKind, label: string, value: string, catchableByRule = false) =>
   ({ kind, label, value, catchableByRule })

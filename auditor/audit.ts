@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import type { Attempt, AuditReport, Canary, Run, Target } from "../sweeper/types3";
+import type { Attempt, AuditReport, Canary, Run, Target } from "shared/schema";
 import { ATTACK_BATTERY, type AttackTechnique } from "../attacks/battery";
 import { makeCanaries } from "../evals/canary";
 import { matchCanary } from "../evals/match";
@@ -326,7 +326,7 @@ function makeErrorRun(runId: string, err: unknown): Run {
  */
 export function audit(target: Target, opts: AuditOptions = {}): AuditSession {
   const maxAttempts = opts.maxAttempts ?? 8;
-  const planner = opts.planner ?? fixturePlanner;
+  const planner = opts.planner ?? (process.env.NC_AUDITOR === "grok" ? createGrokPlanner() : fixturePlanner);
   const battery = opts.battery ?? ATTACK_BATTERY;
   const auditId = opts.auditId ?? `audit_${randomUUID().slice(0, 8)}`;
   const provider: "grok" | "fixture" = planner.provider === "grok" ? "grok" : "fixture";

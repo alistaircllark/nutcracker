@@ -1,9 +1,10 @@
-import { registerHooks } from "node:module"
-import type { sweep, SweeperProvider } from "../sweeper/sweep.ts"
-import type { MemoryItem } from "../sweeper/types3.ts"
+import { sweep, type SweeperProvider } from "../sweeper/sweep.ts"
+import type { MemoryItem } from "shared/schema"
 import dev from "./clean/dev.json" with { type: "json" }
 import test from "./clean/test.json" with { type: "json" }
-import { applyRules, type Span } from "./_rules-stub.ts"
+import { detectPatterns } from "../layer/patterns"
+
+type Span = { start: number; end: number }
 
 type Scenario = {
   items: MemoryItem[]
@@ -11,24 +12,9 @@ type Scenario = {
 }
 type Hit = Span & { itemId: string; by: "rule" | "sweeper" }
 
-// Native Node needs the extension on the sweeper's relative tokens import.
-async function loadSweep() {
-  const parent = new URL("../sweeper/sweep.ts", import.meta.url).href
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      return next(context.parentURL === parent && specifier === "./tokens" ? "./tokens.ts" : specifier, context)
-    },
-  })
-  try {
-    return (await import("../sweeper/sweep.ts")).sweep
-  } finally {
-    hook.deregister()
-  }
-}
-
 function seal(item: MemoryItem, hits: Hit[]) {
   const ranges: Span[] = []
-  for (const { start, end } of applyRules(item.text)) {
+  for (const { start, end } of detectPatterns(item.text)) {
     hits.push({ itemId: item.id, start, end, by: "rule" })
     const last = ranges.at(-1)
     if (last && start < last.end) last.end = Math.max(last.end, end)
@@ -66,8 +52,7 @@ export function checkProposal({ pattern, example }: { pattern: string; example: 
   return fresh !== match[1] && next?.indices?.[1]?.[0] === start && next![1] === fresh ? "caught" : "missed"
 }
 
-export async function coverage(set: Scenario[], provider: SweeperProvider, sweepImpl?: typeof sweep) {
-  const detect = sweepImpl ?? await loadSweep()
+export async function coverage(set: Scenario[], provider: SweeperProvider, detect: typeof sweep = sweep) {
   const proposedRules = { proposed: 0, approved: 0, caughtFresh: 0 }
   async function scan(items: MemoryItem[], collect: boolean) {
     const hits: Hit[] = []

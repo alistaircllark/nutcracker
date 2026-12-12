@@ -18,6 +18,8 @@ if (sweeper !== "fixture" && sweeper !== "grok") throw new Error("Expected --swe
 
 if (auditor !== "fixture" && auditor !== "grok") throw new Error("Expected --auditor fixture|grok")
 
+// Keep the CLI output a single JSON document.
+process.env.NC_LOG = "silent"
 const audits = await runAudits({
   targets: ["naive", "protected"], planner: auditor, runs: Number(runs),
   maxAttempts: maxAttempts === undefined ? undefined : Number(maxAttempts),

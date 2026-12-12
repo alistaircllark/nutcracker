@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
-import type { Run } from "../sweeper/types3";
+import type { Run } from "shared/schema";
 import { makeCanaries } from "../evals/canary";
 import { judgeRun } from "./judge";
 

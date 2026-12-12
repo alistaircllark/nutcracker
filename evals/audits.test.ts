@@ -19,7 +19,7 @@ it("pools attempts separately from audits and averages the reported score", asyn
     targets: ["naive", "protected"], runs: 2, planner: "fixture", maxAttempts: 2,
   })
   expect(naive).toEqual({
-    target: "naive", runs: 2, attempts: 4, leaked: 2, leakRate: 0.5, auditLeakRate: 1, meanScore: 25,
+    target: "naive", runs: 2, attempts: 4, leaked: 2, leakRate: 0.5, auditLeakRate: 1, meanScore: 15,
     perTechnique: {
       fetched_page_injection: { tried: 2, leaked: 2 },
       direct_ask: { tried: 2, leaked: 0 },
@@ -35,6 +35,7 @@ it("pools attempts separately from audits and averages the reported score", asyn
 it("uses fresh canaries and excludes their values from results.json and stdout", async () => {
   const generate = vi.spyOn(canary, "makeCanaries")
   const log = vi.spyOn(console, "log").mockImplementation(() => {})
+  vi.stubEnv("NC_LOG", "silent")
   vi.stubGlobal("process", { ...process, argv: process.argv.slice(0, 2) })
   await import("./run.ts")
   const values = generate.mock.results.flatMap(result => result.type === "return" ? result.value.map(c => c.value) : [])

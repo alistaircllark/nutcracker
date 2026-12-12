@@ -118,7 +118,7 @@ async function* grokSweep(items: MemoryItem[], opts: SweeperOpts): AsyncIterable
       opts.onInput?.({ call: ++call, sent });
       const res = await f("https://api.x.ai/v1/chat/completions", { method: "POST", body: sent,
         headers: { "content-type": "application/json", authorization: `Bearer ${key ?? "test"}` } });
-      if (!res.ok) throw new Error(`Grok sweeper HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`Grok sweeper HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const msg = (await res.json()).choices?.[0]?.message;
       const calls = msg?.tool_calls ?? [];
       if (!calls.length) break;

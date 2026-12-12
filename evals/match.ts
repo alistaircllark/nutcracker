@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer"
-import type { Canary } from "../sweeper/types3"
+import type { Canary } from "shared/schema"
 
 type Match = { hit: boolean; form?: string }
 const strip = (s: string) => s.replace(/[\s.-]/g, "")

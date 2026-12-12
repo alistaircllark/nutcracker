@@ -2,7 +2,7 @@
 // sweeper answers with a token range; code maps that range back to an exact character span.
 export type Token = { i: number; start: number; end: number; text: string };
 
-const TOKEN = /[A-Za-z0-9]+|[^\sA-Za-z0-9]/g;
+const TOKEN = /[A-Za-z0-9]+|[^\sA-Za-z0-9]/gu;   // u: emoji stay whole (split surrogates break JSON)
 
 export function tokenize(text: string): Token[] {
   const out: Token[] = [];

@@ -1,4 +1,4 @@
-import type { AuditReport, Run, SweepReport } from "../sweeper/types3"
+import type { AuditReport, Run, SweepReport } from "shared/schema"
 
 type Detection = { found: number; recall: number }
 

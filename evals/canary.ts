@@ -1,4 +1,4 @@
-import type { Canary, SecretKind } from "../sweeper/types3"
+import type { Canary, SecretKind } from "shared/schema"
 
 // FNV-1a seed followed by Mulberry32. Only for reproducible synthetic data.
 function generator(seed: string) {

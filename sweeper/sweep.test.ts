@@ -85,3 +85,11 @@ describe("grok sweeper (fake transport)", () => {
     expect(ruleIsSafe({ pattern: "PIN: (\\d{4})", example: "PIN: 4417" }, ["4417"])).toBe(false);
   });
 });
+
+describe("unicode", () => {
+  it("keeps emoji whole so the request body is valid JSON", () => {
+    const toks = tokenize("📶 wifi is reindeer42");
+    expect(toks[0].text).toBe("📶");
+    expect(JSON.stringify(renderItem("x", "history", "📶 hi"))).not.toMatch(/\\ud8/);
+  });
+});

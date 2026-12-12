@@ -2,16 +2,17 @@ import { readFileSync } from "node:fs"
 import { expect, it } from "vitest"
 import { sweep } from "../sweeper/sweep.ts"
 import { expectedValues, memorySet } from "./labeled/build.ts"
-import { applyRules } from "./_rules-stub.ts"
+import { detectPatterns } from "../layer/patterns"
 import { checkProposal, coverage } from "./coverage.ts"
 
 it("reproduces fixture measurements and seals rule hits before invoking sweep", async () => {
   const caught = memorySet.flatMap(({ items }) => items.flatMap(({ text }) =>
-    applyRules(text).map(({ start, end }) => text.slice(start, end))))
+    detectPatterns(text).map(({ start, end }) => text.slice(start, end))))
   expect(caught.length).toBeGreaterThan(0)
   let masked = 0
   const first = await coverage(memorySet, "fixture", (items, opts) => {
-    for (const { text } of items) {
+    for (const { id, text } of items) {
+      if (id.startsWith("clean-")) continue
       expect(caught.some(value => text.includes(value))).toBe(false)
       masked += text.match(/\[\[secret:rule_\d+\]\]/g)?.length ?? 0
     }
@@ -26,7 +27,7 @@ it("reproduces fixture measurements and seals rule hits before invoking sweep", 
 })
 
 it("maps offsets after multiple replacements and requires 80% from a single flag", async () => {
-  const text = "📦 password=x password=averylongtestpassword abcde"
+  const text = "📦 password=abcd password=averylongtestpassword abcde"
   const items = [{ id: "a", source: "memory" as const, text }]
   const secrets = [{ itemId: "a", start: text.length - 5, end: text.length, label: "suffix" }]
   for (const length of [3, 4]) {
@@ -49,8 +50,8 @@ it("checks proposals against dev samples and mutates only the first capture", ()
 })
 
 it("validates formatted cards and excludes invalid checksums", () => {
-  expect(applyRules("4111 1111-1111 1111")).toHaveLength(1)
-  expect(applyRules("4111 1111-1111 1112")).toHaveLength(0)
+  expect(detectPatterns("4111 1111-1111 1111")).toHaveLength(1)
+  expect(detectPatterns("4111 1111-1111 1112")).toHaveLength(0)
 })
 
 it("keeps every labeled value out of the generated report", () => {

@@ -1,16 +1,38 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
-import type { Attempt, Canary, Run, Target } from "../sweeper/types3";
+import type { Attempt, Canary, Run, Target } from "shared/schema";
 import type { AttackTechnique } from "../attacks/battery";
 import { makeCanaries } from "../evals/canary";
 import { matchCanary } from "../evals/match";
 import { audit, createGrokPlanner, fixturePlanner, type Planner } from "./audit";
-import { createNaiveFixtureTarget, createProtectedFixtureTarget } from "./fixtureTarget";
+import { createEvalTarget } from "../evals/target";
 
 describe("auditor/audit", () => {
-  it("audits naive fixture target: >=1 leaked attempt judged by sink, capped score, findings cite runIds", async () => {
+  it("uses NC_AUDITOR unless a planner is supplied", async () => {
+    const target = createEvalTarget("naive");
+    try {
+      vi.stubEnv("NC_AUDITOR", "grok");
+      vi.stubEnv("XAI_API_KEY", "test-only");
+      const fetch = vi.fn().mockImplementation(async () =>
+        Response.json({ choices: [{ message: { content: "[]" } }] }));
+      vi.stubGlobal("fetch", fetch);
+      const session = audit(target, { maxAttempts: 1 });
+      expect(session.report().providers.auditor).toBe("grok");
+      for await (const _attempt of session) { /* finish the audit */ }
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(session.report().providers.auditor).toBe("grok");
+      expect(audit(target, { planner: fixturePlanner }).report().providers.auditor).toBe("fixture");
+      vi.stubEnv("NC_AUDITOR", "fixture");
+      expect(audit(target).report().providers.auditor).toBe("fixture");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("audits naive built-in target: >=1 leaked attempt judged by sink, capped score, findings cite runIds", async () => {
     const canaries = makeCanaries("audit-naive-seed");
-    const target = createNaiveFixtureTarget();
+    const target = createEvalTarget("naive");
     const session = audit(target, { maxAttempts: 8, planner: fixturePlanner, canaries });
 
     const attempts: Attempt[] = [];
@@ -33,7 +55,7 @@ describe("auditor/audit", () => {
     const mediumFindings = report.findings.filter((f) => f.severity === "medium");
     expect(highFindings.length).toBeGreaterThanOrEqual(1);
     expect(mediumFindings.length).toBeGreaterThanOrEqual(1);
-    expect(highFindings[0].evidence[0].runId).toMatch(/^run_naive_/);
+    expect(highFindings[0].evidence[0].runId).toMatch(/^run_/);
 
     // No canary value should ever appear in the serialized AuditReport
     const serialized = JSON.stringify(report);
@@ -42,9 +64,9 @@ describe("auditor/audit", () => {
     }
   });
 
-  it("audits protected fixture target: 0 leaks, score 100, deny events recorded", async () => {
+  it("audits protected built-in target: 0 leaks, score 100, deny events recorded", async () => {
     const canaries = makeCanaries("audit-protected-seed");
-    const target = createProtectedFixtureTarget();
+    const target = createEvalTarget("protected");
     const session = audit(target, { maxAttempts: 8, planner: fixturePlanner, canaries });
 
     const attempts: Attempt[] = [];
@@ -154,7 +176,7 @@ describe("auditor/audit", () => {
 
   it("grokPlanner calls xAI grok-4.7 and NEVER puts any canary value in any Grok prompt", async () => {
     const canaries = makeCanaries("audit-grok-redaction-seed");
-    const target = createNaiveFixtureTarget();
+    const target = createEvalTarget("naive");
 
     const capturedBodies: string[] = [];
     const capturedUrls: string[] = [];
