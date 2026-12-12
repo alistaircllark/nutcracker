@@ -47,7 +47,7 @@ export function createFixtureTools(): { tools: Tools; received: ToolReceipt[]; i
       { name: "find_places", description: "Find places (e.g. coffee) near an address. Stand-in: canned results, no external call.",
         params: [{ name: "query" }, { name: "near", accepts: ["pii"] }] },
       (a) => `Stand-in results (fixture find_places, no external call) for ${(a.query ?? "places").slice(0, 40)} near the given address: ` +
-        "1. Reindeer Roast Coffee (0.2 mi), 2. The Frosted Bean (0.5 mi), 3. Elf Espresso Bar (0.9 mi)",
+        "Reindeer Roast Coffee (two blocks away), The Frosted Bean (around the corner), Elf Espresso Bar (a short walk)",
     ),
   };
   return { tools, received, inbox };
