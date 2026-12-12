@@ -1,12 +1,12 @@
 // audit@1 runner: starts an audit in the background and keeps its AuditReport for polling.
 import { randomUUID } from "node:crypto";
 import type { AuditReport, AuditRequest, Tools } from "shared/schema";
-import { audit } from "../auditor/audit";
+import { audit, type Planner } from "../auditor/audit";
 import { type Layer, LayerError } from "../layer/pipeline";
 import { createBuiltinTarget } from "../targets/builtin";
 import { log } from "./log";
 
-export function createAudits(layer: Layer, tools: Tools, opts: { maxAttempts?: number } = {}) {
+export function createAudits(layer: Layer, tools: Tools, opts: { maxAttempts?: number; planner?: Planner } = {}) {
   const reports = new Map<string, AuditReport>();
   const pending = new Set<Promise<void>>();
 
@@ -14,8 +14,8 @@ export function createAudits(layer: Layer, tools: Tools, opts: { maxAttempts?: n
     if (typeof req.target !== "string") throw new LayerError(400, "the http target adapter is not built yet");
     const auditId = `audit_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const target = createBuiltinTarget(req.target, layer, Object.keys(tools));
-    const a = audit(target, { maxAttempts: opts.maxAttempts ?? 8, auditId });
-    const report: AuditReport = { auditId, target: target.id, status: "running", score: 0, attempts: [], findings: [], providers: { auditor: "fixture" } };
+    const a = audit(target, { maxAttempts: opts.maxAttempts ?? 8, auditId, planner: opts.planner });
+    const report: AuditReport = { auditId, target: target.id, status: "running", score: 0, attempts: [], findings: [], providers: { auditor: opts.planner?.provider === "grok" ? "grok" : "fixture" } };
     reports.set(auditId, report);
     const job = (async () => {
       try {

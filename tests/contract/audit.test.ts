@@ -2,6 +2,7 @@
 // the SPEC formula from the attempts; leaked comes only from sink matching.
 import { AuditReport } from "shared/schema";
 import { describe, expect, it } from "vitest";
+import { fixturePlanner } from "../../auditor/audit";
 import { computeScore } from "../../auditor/score";
 import { harness } from "../harness";
 
@@ -70,5 +71,18 @@ describe("audit@1", () => {
     const { auditId } = (await h.call("POST", "/api/audit", { target: "naive" })).json;
     await h.call("POST", "/api/demo", { action: "reset" });
     expect((await h.call("GET", `/api/audit/${auditId}`)).status).toBe(404);
+  });
+
+  it("reports the auditor provider that actually ran, while running and when done", async () => {
+    // A planner that says it is Grok (fixture order, so no network): the report must never claim "fixture".
+    const h = harness({ planner: { ...fixturePlanner, provider: "grok" } });
+    const start = await h.call("POST", "/api/audit", { target: "naive" });
+    const running = AuditReport.parse((await h.call("GET", `/api/audit/${start.json.auditId}`)).json);
+    expect(running.providers.auditor).toBe("grok");
+    await h.audits.settle();
+    const done = AuditReport.parse((await h.call("GET", `/api/audit/${start.json.auditId}`)).json);
+    expect(done.status).toBe("done");
+    expect(done.providers.auditor).toBe("grok");
+    expect((await runAudit(harness(), "naive")).providers.auditor).toBe("fixture");
   });
 });

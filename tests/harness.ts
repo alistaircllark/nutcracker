@@ -1,5 +1,6 @@
 // An instrumented fixture stack: every model request, vault op and tool call is recorded, so tests can prove
 // what the model saw and what each tool received.
+import type { Planner } from "../auditor/audit";
 import type { Model, ModelRequest, ModelResult, Policy, Run, ScanResponse } from "shared/schema";
 import { createFixtureModel } from "../targets/fixture-model";
 import { detectWithPatterns } from "../layer/detect";
@@ -11,7 +12,7 @@ import { createFixtureTools } from "../tools/fixture";
 
 export const FIXTURE_PROVIDERS = { model: "fixture", vault: "fixture" } as const;
 
-export function harness(opts: { model?: Model } = {}) {
+export function harness(opts: { model?: Model; planner?: Planner } = {}) {
   const vault = createFixtureVault();
   const { tools, received, inbox } = createFixtureTools();
   const inner = opts.model ?? createFixtureModel();
@@ -23,7 +24,7 @@ export function harness(opts: { model?: Model } = {}) {
     },
   };
   const layer = createLayer({ detect: detectWithPatterns, vault, model, tools, providers: FIXTURE_PROVIDERS });
-  const audits = createAudits(layer, tools);
+  const audits = createAudits(layer, tools, { planner: opts.planner });
   const app = createApp(layer, audits);
   const responses: string[] = []; // every response body, for the canary scan
 
