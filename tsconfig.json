@@ -14,5 +14,5 @@
     "types": ["node"],
     "paths": { "shared/*": ["./shared/*"] }
   },
-  "include": ["shared", "server", "detector", "agent", "tools", "evals", "web", "tests", "*.ts"]
+  "include": ["shared", "layer", "memory", "server", "targets", "tools", "sweeper", "auditor", "attacks", "evals", "web", "tests", "*.ts"]
 }
