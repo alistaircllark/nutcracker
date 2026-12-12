@@ -16,6 +16,11 @@
   --berry-deep: #b3222e;
   --gold: #f3bf45;
   --frost: #a8dcf2;
+  /* The diagram's sparks and notes ask for a colour by meaning. */
+  --red: var(--berry);
+  --amber: var(--gold);
+  --blue: var(--frost);
+  --green: var(--mint);
   --mint: #86efb4;
   --plum: #cdb2ff;
   --display: "DIN Condensed", "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;

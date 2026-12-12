@@ -1,4 +1,5 @@
 // One hand-drawn icon set: 24px grid, 1.9 stroke, round joins. No emoji, no glyph fonts.
+// Every icon is decoration next to a text label, so all of them are hidden from screen readers.
 import type { ReactNode, SVGProps } from "react";
 
 const Svg = ({ children, ...p }: SVGProps<SVGSVGElement> & { children: ReactNode }) => (

@@ -145,7 +145,7 @@ type Results = {
 const PARTS: [string, string, string][] = [
   ["Nutcracker", "The layer between a person and the agent. Fixed rules seal the secrets they recognize, decide which tool may use each one, and deny everything else.", "Code, no AI"],
   ["Scout", "A Grok agent. It reads what the rules missed, with every value hidden, and points at what looks secret.", "Grok"],
-  ["Vault", "1Password. Each secret becomes its own item, and the real value only leaves for the one tool allowed to have it.", "1Password"],
+  ["Vault", "1Password. Each secret becomes its own item, and the real value only leaves for the one tool allowed to have it. A key that is already in there works the same way: the agent holds a pointer to it, never the key.", "1Password"],
   ["Agent", "Any tool-using agent. It only ever holds references like [[secret:token_1]].", "Grok"],
   ["Attacker", "A second agent that sends trick messages to prove nothing is left to steal. Code, not AI, decides whether anything leaked.", "Grok plans"],
 ];

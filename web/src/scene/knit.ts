@@ -2,6 +2,7 @@
 // knitted numerals, and the Nutcracker emblem. Every motif is a small hand-drawn bitmap; each cell becomes one
 // V-shaped stitch, so the pattern has the grain of real knitwear instead of flat pixels.
 
+// The ground yarns keep their first names (pine, moss) from the green sweater; they are black and grey wool now.
 export const YARN = {
   pine: "#1d1d21", pineDeep: "#0a0a0c", moss: "#45454c", sage: "#b9b6af", snow: "#f4f1ea",
   berry: "#d92f3d", berryDeep: "#8f2530", gold: "#f3bf45", coal: "#0c0c0e", skin: "#f2c8a6", ink: "#16121a",

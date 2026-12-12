@@ -1,6 +1,6 @@
 // The site's two sources of truth: the live server (default) and the recorded fixtures (only when the server is
 // down, and always labelled). Nothing in the UI is typed by hand: every number and event comes through here.
-import type { AuditReport, Policy, Rule, Run, ScanResponse, SweepReport } from "../../shared/schema";
+import type { AgentRequest, AuditReport, Policy, Rule, Run, ScanResponse, SweepReport } from "../../shared/schema";
 
 export class ApiError extends Error {
   constructor(public code: "offline" | "http", message: string) {
@@ -64,7 +64,7 @@ export const live: Api = {
   scan: (prompt) => call("/api/scan", { prompt }),
   run: (req) => call("/api/run", req),
   getRun: (id) => call<Run>(`/api/runs/${encodeURIComponent(id)}`).catch(() => undefined),
-  ask: (target, message) => call("/api/agent", { target, message }),
+  ask: (target, message) => call("/api/agent", { target, message } satisfies AgentRequest),
   startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target })).sweepId,
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
