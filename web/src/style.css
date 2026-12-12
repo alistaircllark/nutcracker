@@ -52,6 +52,11 @@ code { font: 500 0.86em var(--mono); background: rgb(143 211 255 / 0.12); paddin
 .tag.callout.rule { background: var(--ice); }
 .tag.callout.grok { background: var(--gold); }
 .tag.callout.out { opacity: 0; transition: opacity 0.25s; }
+.tag.callout.dots { display: flex; gap: 6px; padding: 12px 14px; }
+.tag.callout.dots span { width: 9px; height: 9px; border-radius: 50%; background: var(--night); animation: bob 0.9s infinite ease-in-out; }
+.tag.callout.dots span:nth-child(2) { animation-delay: 0.15s; }
+.tag.callout.dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes bob { 0%, 60%, 100% { translate: 0 0; opacity: 0.45; } 30% { translate: 0 -6px; opacity: 1; } }
 @keyframes pop { from { opacity: 0; scale: 0.6; } }
 .app[data-mode="landing"] .tag.tool, .app[data-mode="landing"] .tag.station i { display: none; }
 .app[data-mode="landing"] .tag.station[data-id="naughty"] { display: none; }
@@ -154,6 +159,11 @@ code { font: 500 0.86em var(--mono); background: rgb(143 211 255 / 0.12); paddin
 .by { display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem; font-weight: 800; white-space: nowrap; }
 .by.rule { color: var(--ice); }
 .by.grok { color: var(--gold); }
+.learned { margin: 0 -20px; padding: 12px 20px 16px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.learned h3 { font: 800 0.98rem/1.2 var(--display); display: flex; align-items: center; gap: 8px; color: var(--ice); }
+.learned li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 0.86rem; color: var(--mist); }
+.learned code { overflow-wrap: anywhere; }
+.learned b { white-space: nowrap; color: var(--snow); font-variant-numeric: tabular-nums; }
 .st { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; color: var(--mist); margin-top: 3px; }
 .st.sealed { color: var(--green); font-weight: 700; }
 .st.stop { color: var(--red); font-weight: 700; }

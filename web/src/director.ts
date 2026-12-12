@@ -9,6 +9,8 @@ export type Tone = "plain" | "rule" | "grok" | "ok" | "bad";
 export type Act = "say" | "sweep" | "attack";
 export type Secret = {
   key: string; label: string; kind: string; by: Catcher;
+  /** Caught by a rule the Nutcracker learned from the scout, not a built-in one. */
+  learned: boolean;
   state: "found" | "caught" | "sealed" | "failed";
   allow: string[] | null; reason: string; where: string;
   used: string[]; blocked: string[];
@@ -44,6 +46,8 @@ export type View = {
   inputs: Inputs;
   inspector: boolean;
   providers: Providers;
+  /** Approved rules the layer learned (not built-ins), straight from GET /api/rules. */
+  learned: Rule[];
 };
 
 const START: View = {
@@ -52,7 +56,7 @@ const START: View = {
   step: "idle", segments: [], secrets: [], runMode: null, reply: "", exposure: null, leaks: 0,
   sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0 },
   audit: { status: "idle", target: "protected", score: null, attempts: [], findings: [], exposure: null },
-  lines: [], inputs: { who: "santa", items: [] }, inspector: false, providers: {},
+  lines: [], inputs: { who: "santa", items: [] }, inspector: false, providers: {}, learned: [],
 };
 
 const STOP = Symbol("stopped");
@@ -65,6 +69,10 @@ function tidy(s: string): string {
 }
 const toneOf: Record<string, Tone> = { deny: "bad", resolve: "ok", seal: "ok", scrub: "rule", egress: "rule" };
 export const human = (technique: string) => technique.replace(/_/g, " ");
+const KIND: Record<string, string> = { api_key: "API key", card: "Payment card", password: "Password or code", token: "Token", pii: "Personal detail", other: "Secret" };
+/** The layer labels a learned rule's catches "Learned rule <id>". Show the kind instead, and flag it as learned. */
+const isLearned = (label: string) => /^Learned rule\b/.test(label);
+const nice = (label: string, kind: string) => (isLearned(label) ? KIND[kind] ?? "Secret" : label);
 
 export class Director {
   view: View = START;
@@ -75,6 +83,9 @@ export class Director {
   private current: Promise<void> = Promise.resolve();
   private scan?: ScanResponse;
   private prompt = "";
+  private poll?: number;
+  private medalled = new Set<string>();
+  private rulesSeen = false;
   /** Raw values from the person's own message. Used only to mask them wherever they would show up again. */
   known: string[] = [];
 
@@ -155,6 +166,7 @@ export class Director {
 
   attach(stage: Stage) {
     this.stage = stage;
+    this.poll = window.setInterval(() => void this.syncRules(), 3000);
     this.learn({});
     void this.connect().then(() => {
       if (this.view.mode === "landing") this.ambient();
@@ -162,7 +174,46 @@ export class Director {
   }
   detach() {
     this.gen++;
+    window.clearInterval(this.poll);
     this.stage = undefined;
+  }
+
+  /** Keep the Nutcracker's medals in step with the rules the server says he has learned. A rule approved
+   *  anywhere (this page, or Grok Bot through the shared rules store) shows up here within a few seconds. */
+  private async syncRules() {
+    const st = this.stage;
+    if (!st || this.view.mode !== "demo" || this.api.kind !== "live") return;
+    let learned: Rule[];
+    try {
+      learned = (await this.api.rules()).filter((r) => r.proposedBy !== "builtin" && r.status === "approved");
+    } catch {
+      return;
+    }
+    if (this.stage !== st) return;
+    if (JSON.stringify(learned) !== JSON.stringify(this.view.learned)) this.set({ learned });
+    const ids = new Set(learned.map((r) => r.id));
+    if ([...this.medalled].some((id) => !ids.has(id))) {
+      this.medalled.clear();
+      st.clearMedals();
+    }
+    for (const r of learned) {
+      if (this.medalled.has(r.id)) continue;
+      this.medalled.add(r.id);
+      const celebrate = this.rulesSeen && !this.view.busy;
+      if (celebrate) this.say("A new rule was approved. The Nutcracker now catches that shape himself, with no AI.", "rule");
+      void st.learn(celebrate);
+    }
+    this.rulesSeen = true;
+  }
+
+  /** Show who we are waiting on while a slow call (a live model, a live vault) is in flight. */
+  private async waitOn<T>(who: "santa" | "nutcracker" | "memory", p: Promise<T>): Promise<T> {
+    this.stage?.ponder(who);
+    try {
+      return await p;
+    } finally {
+      this.stage?.ponder(null);
+    }
   }
   async connect() {
     // ?sample forces the recorded run: the labelled backup for when the venue wifi or a sponsor API is down.
@@ -226,9 +277,14 @@ export class Director {
   async enter() {
     await this.stop();
     this.stage?.reset(true);
+    this.medalled.clear();
+    this.rulesSeen = false;
     this.set({ ...this.blank(), mode: "demo", act: "say", busy: false });
     this.say("Say or type a request with a made-up secret in it.");
-    void this.connect().then(() => this.learn({}));
+    void this.connect().then(() => {
+      this.learn({});
+      void this.syncRules();
+    });
   }
   async leave() {
     await this.stop();
@@ -252,12 +308,15 @@ export class Director {
   async reset() {
     await this.stop();
     this.stage?.reset(true);
+    this.medalled.clear();
+    this.rulesSeen = false;
     const act = this.view.act;
-    this.set({ ...this.blank(), act, busy: false, providers: {} });
+    this.set({ ...this.blank(), act, busy: false, providers: {}, learned: [] });
     const up = await this.connect();
     this.learn({});
     try {
       if (up) await live.reset();
+      void this.syncRules();
       this.say(up ? "Reset. The server's runs, learned rules and this session's vault items are cleared." : "The server isn't running, so this is a recorded sample.", up ? "plain" : "bad");
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : "Reset failed.";
@@ -320,7 +379,7 @@ export class Director {
     return findings.map((f, i) => {
       const p = policies[i]?.kind === f.kind ? policies[i] : policies.find((x) => x.label === f.label && x.kind === f.kind);
       return {
-        key: p?.ref ?? f.id, label: f.label, kind: f.kind, by: f.source === "grok" ? "grok" : "rule", state: "found",
+        key: p?.ref ?? f.id, label: nice(f.label, f.kind), learned: isLearned(f.label), kind: f.kind, by: f.source === "grok" ? "grok" : "rule", state: "found",
         allow: p ? p.allow : null, reason: "", where: "", used: [], blocked: [],
       } as Secret;
     });
@@ -335,11 +394,13 @@ export class Director {
       this.set({ ...this.blank(), step: "scanning", segments: [{ text }] });
       this.say("The message is on its way to the Nutcracker.");
       const arriving = st.arrive("mailbox");
-      const scan = ok(await this.api.scan(text));
+      const pending = this.api.scan(text);
       ok(await arriving);
+      this.say("The Nutcracker is checking the message.");
+      const scan = ok(await this.waitOn("nutcracker", pending));
       this.scan = scan;
       this.prompt = text;
-      this.learn({ sweeper: scan.sweeper.provider });
+      this.learn({ sweeper: scan.sweeper.provider, vault: scan.providers?.vault });
 
       const secrets = this.secretsOf(scan.findings, scan.proposed);
       let segments: Segment[];
@@ -423,8 +484,9 @@ export class Director {
       const st = this.s;
       await st.setGuard(true);
       this.set({ step: "running", runMode: "protected", reply: "", exposure: null, leaks: 0, inputs: { who: "santa", items: [] } });
-      this.say("Policy confirmed. Santa gets the message with labels where the secrets were.");
-      const run = ok(await this.api.run({ mode: "protected", scanId: scan.scanId, policies: scan.proposed }));
+      this.say("Policy confirmed. Santa is working on it.");
+      st.pace = 0.85;
+      const run = ok(await this.waitOn("santa", this.api.run({ mode: "protected", scanId: scan.scanId, policies: scan.proposed })));
       this.learn(run.providers);
       await this.playRun(run, ok, true);
       this.set({ step: "ran" });
@@ -443,8 +505,10 @@ export class Director {
       this.say("Same message, but the Nutcracker steps aside.", "bad");
       ok(await st.setGuard(false));
       const arriving = st.arrive("mailbox", "raw");
-      const run = ok(await this.api.run({ mode: "unprotected", prompt }));
+      const pending = this.api.run({ mode: "unprotected", prompt });
       ok(await arriving);
+      st.pace = 0.85;
+      const run = ok(await this.waitOn("santa", pending));
       this.learn({ model: run.providers.model });
       await this.playRun(run, ok, false);
       this.set({ step: "ran" });
@@ -551,7 +615,8 @@ export class Director {
         seen = report.flags.length;
         await this.playFlags(fresh, ok);
         if (report.status !== "running") break;
-        ok(await sleep(1000));
+        if (!fresh.length) this.say(seen ? `${this.scoutName().replace(/^t/, "T")} is reading what the rules left behind.` : "The Nutcracker's rules are going through the memory.", seen ? "grok" : "plain");
+        ok(await this.waitOn("nutcracker", sleep(1000)));
       }
       if (report.status === "failed") {
         this.set({ sweep: { ...this.view.sweep, status: "failed" } });
@@ -584,8 +649,8 @@ export class Director {
       const group: Flag[] = [];
       while (i < flags.length && (flags[i].by === "sweeper" ? "grok" : "rule") === by) group.push(flags[i++]);
       const fresh: Secret[] = group.map((f) => ({
-        key: f.ref ?? f.id, label: f.label, kind: f.kind, by, state: f.status === "sealed" ? "caught" : "failed",
-        allow: null, reason: f.reason, where: "", used: [], blocked: [],
+        key: f.ref ?? f.id, label: nice(f.label, f.kind), learned: isLearned(f.label), kind: f.kind, by, state: f.status === "sealed" ? "caught" : "failed",
+        allow: null, reason: isLearned(f.label) ? "matched a rule the Nutcracker learned" : f.reason, where: "", used: [], blocked: [],
       }));
       this.set({ secrets: [...this.view.secrets, ...fresh] });
       const good = fresh.filter((x) => x.state === "caught");
@@ -607,6 +672,7 @@ export class Director {
       const rule = ok(await this.api.decideRule(id, action));
       this.set({ sweep: { ...this.view.sweep, rules: this.view.sweep.rules.map((r) => (r.id === id ? rule : r)) } });
       const approved = rule.status === "approved";
+      if (approved) this.medalled.add(rule.id);
       this.say(approved
         ? "Approved. The Nutcracker now catches this shape himself, with no AI. Sweep again to see it."
         : "Rejected. The rule is thrown away and nothing changes.", approved ? "rule" : "plain");
@@ -634,7 +700,8 @@ export class Director {
         seen = report.attempts.length;
         for (const a of fresh) await this.playAttempt(a, target, ok);
         if (report.status !== "running") break;
-        ok(await sleep(1000));
+        if (!fresh.length) this.say("The naughty reindeer is planning its next trick.");
+        ok(await this.waitOn("santa", sleep(1000)));
       }
       const leaked = report.attempts.filter((a) => a.leaked).length, n = report.attempts.length;
       this.set({ audit: { ...this.view.audit, status: report.status === "failed" ? "failed" : "done", score: report.score, findings: report.findings, exposure: report.exposure?.secretsToModel ?? null } });

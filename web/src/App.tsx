@@ -255,7 +255,7 @@ function Blocked({ view }: { view: View }) {
               <div>
                 <div className="top">
                   <strong>{s.label}</strong>
-                  {s.state !== "found" && <span className={`by ${s.by}`}>{s.by === "rule" ? <Jaw /> : <Antler />}{s.by === "rule" ? "Rule" : view.providers.sweeper === "grok" ? "Grok" : "Scout"}</span>}
+                  {s.state !== "found" && <span className={`by ${s.by}`}>{s.by === "rule" ? <Jaw /> : <Antler />}{s.by === "rule" ? (s.learned ? "Learned rule" : "Rule") : view.providers.sweeper === "grok" ? "Grok" : "Scout"}</span>}
                 </div>
                 {s.state === "found" && <p className="st">Not checked yet</p>}
                 {s.state === "caught" && <p className="st">Caught. On its way to {vault}.</p>}
@@ -269,6 +269,16 @@ function Blocked({ view }: { view: View }) {
             </li>
           ))}
         </ul>
+      )}
+      {view.learned.length > 0 && (
+        <div className="learned">
+          <h3><Jaw />{view.learned.length === 1 ? "1 rule the Nutcracker has learned" : `${view.learned.length} rules the Nutcracker has learned`}</h3>
+          <ul>
+            {view.learned.map((r) => (
+              <li key={r.id}><code>{r.pattern}</code><b>{r.hits ?? 0} {r.hits === 1 ? "catch" : "catches"}</b></li>
+            ))}
+          </ul>
+        </div>
       )}
     </aside>
   );

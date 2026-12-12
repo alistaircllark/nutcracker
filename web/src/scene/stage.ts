@@ -85,6 +85,7 @@ export class Stage {
   private santaKick = 0;
   private guard = true;
   private sealed = 0;
+  private dots?: HTMLElement;
   private roles: Partial<Record<StationId, HTMLElement>> = {};
   private names: Partial<Record<StationId, HTMLElement>> = {};
   private disposed = false;
@@ -471,6 +472,39 @@ export class Stage {
         this.tags = this.tags.filter((t) => t.el !== el);
       }, 260);
     }, ms * this.pace);
+  }
+
+  /** Three bouncing dots over whoever the page is waiting on (a live model call can take a while). */
+  ponder(who: "santa" | "nutcracker" | "memory" | null) {
+    if (this.dots) {
+      const old = this.dots;
+      old.remove();
+      this.tags = this.tags.filter((t) => t.el !== old);
+      this.dots = undefined;
+    }
+    if (!who) return;
+    const at = who === "santa" ? () => AT.santa.clone().setY(3.95) : who === "nutcracker" ? () => this.nut.root.position.clone().setY(4.75) : () => AT.shelf.clone().setY(3.5);
+    const el = (this.dots = this.tag("callout dots", at));
+    el.setAttribute("aria-label", "working");
+    el.append(document.createElement("span"), document.createElement("span"), document.createElement("span"));
+  }
+
+  /** One more medal on the Nutcracker's coat: a rule he has learned. */
+  async learn(celebrate: boolean) {
+    const medal = addMedal(this.nut);
+    if (!celebrate || this.instant) return;
+    const chest = this.nut.root.localToWorld(V(-0.2, 1.8, 0.5));
+    void this.pop(medal).then(() => (medal.scale.z = 0.4));
+    this.burst(chest, HUE.rule, 12, 0.9);
+    this.callout("Rule learned", "rule", chest.clone().setY(3.4), 1700);
+    await this.tween(0.5, (k) => (this.nut.armR.rotation.x = -Math.sin(k * Math.PI) * 2.3), easeInOut);
+    this.nut.armR.rotation.x = 0;
+  }
+  get medalCount() {
+    return this.nut.medals.children.length;
+  }
+  clearMedals() {
+    this.nut.medals.clear();
   }
 
   /** The second line of a name plate: who or what is really behind this character right now. */
@@ -918,7 +952,7 @@ export class Stage {
     await this.fly(s, [s.position.clone(), chest], 0.4, 0.7);
     this.drop(s);
     const medal = addMedal(this.nut);
-    void this.pop(medal);
+    void this.pop(medal).then(() => (medal.scale.z = 0.4));
     this.burst(chest, HUE.rule, 12, 0.9);
     this.callout("Rule learned", "rule", chest.clone().setY(3.3), 1600);
     await this.tween(0.5, (k) => (this.nut.armR.rotation.x = -Math.sin(k * Math.PI) * 2.3), easeInOut);
@@ -952,6 +986,7 @@ export class Stage {
   /** Clear the table for a new run. Learned-rule medals stay unless `all` is set. */
   reset(all = false) {
     this.flush();
+    this.ponder(null);
     for (const o of [...this.loose]) this.drop(o);
     for (const h of this.held.values()) this.drop(h.g);
     this.held.clear();

@@ -44,6 +44,8 @@ export type Api = {
   startSweep(target: TargetId): Promise<string>;
   getSweep(id: string): Promise<SweepReport>;
   decideRule(id: string, action: "approve" | "reject"): Promise<Rule>;
+  /** Every rule the layer knows: built-ins plus the ones it has learned. */
+  rules(): Promise<Rule[]>;
   startAudit(target: TargetId): Promise<string>;
   getAudit(id: string): Promise<AuditReport>;
   reset(): Promise<void>;
@@ -57,6 +59,7 @@ export const live: Api = {
   startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target })).sweepId,
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
+  rules: async () => (await call<{ rules: Rule[] }>("/api/rules")).rules,
   startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target })).auditId,
   getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
   reset: async () => void (await call("/api/demo", { action: "reset" })),
@@ -92,7 +95,7 @@ export const sample: Api = {
     const run = fixture<Run>("runs/protected-denied");
     const cut = run.events.findIndex((e) => e.kind === "forward");
     return {
-      scanId: "recorded", findings: run.findings, proposed: run.policies, inputs: [],
+      scanId: "recorded", findings: run.findings, proposed: run.policies, inputs: [], providers: { vault: run.providers.vault },
       events: cut < 0 ? run.events : run.events.slice(0, cut),
       sweeper: { provider: "fixture", status: "ok", failedFlags: 0 },
     };
@@ -115,6 +118,9 @@ export const sample: Api = {
     const rule = fixture<SweepReport>("sweeps/sweep-with-rule").rules.find((r) => r.id === id);
     if (!rule) throw new ApiError("http", "That rule is not in the recorded sample.");
     return { ...rule, status: action === "approve" ? "approved" : "rejected" };
+  },
+  async rules() {
+    return [];
   },
   async startAudit(target) {
     return target;
