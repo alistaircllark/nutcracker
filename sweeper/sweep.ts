@@ -1,6 +1,6 @@
 // The sweeper (sweep@1): reads memory items, flags secrets the rules missed by POSITION, proposes rules.
 // Grok finds; code validates spans. The server seals, rewrites and re-runs the rules (not here).
-import type { MemoryItem, SecretKind, SweepYield } from "./types3";
+import type { MemoryItem, SecretKind, SweepYield } from "shared/schema";
 import { renderItem, spanFromTokens, tokenize } from "./tokens";
 
 export type SweeperProvider = "grok" | "fixture";

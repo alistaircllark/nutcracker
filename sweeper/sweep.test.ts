@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tokenize, spanFromTokens, renderItem } from "./tokens";
 import { sweep, toFlag, ruleIsSafe } from "./sweep";
-import type { MemoryItem, SweepYield } from "./types3";
+import type { MemoryItem, SweepYield } from "shared/schema";
 
 const items: MemoryItem[] = [
   { id: "h1", source: "history", text: "Thanks! btw the wifi password is reindeer42, use it for the printer." },
