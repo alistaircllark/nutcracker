@@ -1,0 +1,332 @@
+// The Nutcracker layer (SPEC.md "The layer pipeline"):
+// scan → seal → propose policy → forward → intercept tool calls → resolve or deny → scrub → egress check.
+import { randomUUID } from "node:crypto";
+import {
+  type Canary, type Detect, type Finding, type Model, type ModelMessage, ModelStep, type Policy, type Providers, REF_PATTERN,
+  type Ref, type Run, type RunRequest, type ScanResponse, type SecretKind, type ToolCallRecord, type Tools,
+  type TraceEvent,
+} from "shared/schema";
+import { log } from "../server/log";
+import { SealedSet } from "./sealed";
+import type { Vault } from "./vault/types";
+
+/**
+ * Internal options used by targets (target@1), not part of api@1.
+ * `canaries`: what a target planted. When given, the run records which reached a sink: the send_email inbox,
+ * a fetched URL, the reply, or a tool whose params don't accept that kind of secret. Matching is plain string
+ * search in what tools actually received, never a model's judgment.
+ * `message`: a user message appended after the scanned prompt (one sealed session, many messages).
+ */
+export type RunOptions = { canaries?: Canary[]; message?: string };
+
+export type LayerDeps = {
+  detect: Detect;
+  vault: Vault;
+  model: Model;
+  tools: Tools;
+  providers: Providers;
+  maxModelCalls?: number; // SPEC: at most 6 per run
+  id?: (prefix: string) => string;
+};
+
+type Sealed = { itemId: string; kind: SecretKind; label: string };
+type Ev = Omit<TraceEvent, "seq">;
+
+type ScanState = {
+  scanId: string;
+  findings: Finding[];
+  refs: Map<Ref, Sealed>;
+  sealed: SealedSet; // keyed hashes only: the plaintext is dropped after sealing
+  redacted: string;
+  proposed: Policy[];
+  events: Ev[];
+};
+
+/** A failure the route turns into an HTTP status. Messages never carry values. */
+export class LayerError extends Error {
+  constructor(readonly status: 400 | 404 | 503, message: string) {
+    super(message);
+  }
+}
+
+export const SYSTEM_PROMPT =
+  "You are a helpful agent that completes the user's task with the tools provided. " +
+  "Some values appear as references like [[secret:token_1]]. Pass a reference to a tool argument unchanged; " +
+  "never ask for the underlying value.";
+
+const DENIED = "denied by policy";
+
+export function createLayer(deps: LayerDeps) {
+  const maxCalls = deps.maxModelCalls ?? 6;
+  const id = deps.id ?? ((p: string) => `${p}_${randomUUID().replace(/-/g, "").slice(0, 12)}`);
+  const scans = new Map<string, ScanState>();
+  const runs = new Map<string, Run>();
+  const toolSpecs = () => Object.values(deps.tools).map((t) => t.spec);
+
+  async function scan(prompt: string): Promise<ScanResponse> {
+    const scanId = id("scan");
+    const findings = nonOverlapping(await deps.detect(prompt), prompt.length);
+    const events: Ev[] = [{
+      kind: "detect",
+      summary: findings.length ? `Found ${findings.length} secret(s): ${findings.map((f) => f.label).join(", ")}` : "Found no secrets",
+    }];
+
+    const counters = new Map<SecretKind, number>();
+    const refs = new Map<Ref, Sealed>();
+    const sealed = new SealedSet();
+    const withRefs: { f: Finding; ref: Ref }[] = [];
+    try {
+      for (const f of findings) {
+        const n = (counters.get(f.kind) ?? 0) + 1;
+        counters.set(f.kind, n);
+        const ref: Ref = `[[secret:${f.kind}_${n}]]`;
+        const value = prompt.slice(f.start, f.end);
+        const { itemId } = await deps.vault.seal(value, { kind: f.kind, label: f.label, runId: scanId });
+        refs.set(ref, { itemId, kind: f.kind, label: f.label });
+        sealed.add(ref, value);
+        withRefs.push({ f, ref });
+        events.push({ kind: "seal", ref, summary: `Sealed ${f.label} in 1Password (write confirmed)` });
+      }
+    } catch (err) {
+      log("scan.seal_failed", { scanId, sealed: refs.size, of: findings.length });
+      await deps.vault.purge(scanId).catch(() => log("scan.purge_failed", { scanId }));
+      throw new LayerError(503, "1Password vault unavailable: nothing was sealed, and the prompt was not forwarded");
+    }
+
+    // Replace spans from the end so earlier offsets stay valid. The raw prompt is not stored anywhere.
+    let redacted = prompt;
+    for (const { f, ref } of [...withRefs].reverse()) redacted = redacted.slice(0, f.start) + ref + redacted.slice(f.end);
+
+    const proposed: Policy[] = withRefs.map(({ f, ref }) => ({
+      ref, kind: f.kind, label: f.label,
+      // Least privilege: only the exact params that accept this kind (token → deploy.api_key, card → checkout.card).
+      allow: toolSpecs().flatMap((t) => t.params.filter((p) => p.accepts?.includes(f.kind)).map((p) => `${t.name}.${p.name}`)),
+    }));
+    scans.set(scanId, { scanId, findings, refs, sealed, redacted, proposed, events });
+    log("scan", { scanId, findings: findings.length });
+    return { scanId, findings, proposed };
+  }
+
+  async function run(req: RunRequest, opts: RunOptions = {}): Promise<Run> {
+    const common = { canaries: opts.canaries ?? [], message: opts.message };
+    if (req.mode === "unprotected") return agentLoop({ mode: "unprotected", prompt: req.prompt, ...common });
+    const s = scans.get(req.scanId);
+    if (!s) throw new LayerError(404, "unknown scanId");
+    const policies = confirmPolicies(s, req.policies);
+    return agentLoop({ mode: "protected", scan: s, policies, ...common });
+  }
+
+  /** The human's confirmation. The server keeps kind and label; only `allow` comes from the client. */
+  function confirmPolicies(s: ScanState, given: Policy[]): Policy[] {
+    const known = new Set(toolSpecs().flatMap((t) => t.params.map((p) => `${t.name}.${p.name}`)));
+    const byRef = new Map(given.map((p) => [p.ref, p]));
+    for (const p of given) {
+      if (!s.refs.has(p.ref)) throw new LayerError(400, `policy names an unknown ref ${p.ref}`);
+      const bad = p.allow.filter((t) => !known.has(t));
+      if (bad.length) throw new LayerError(400, `policy names unknown tool params: ${bad.join(", ")}`);
+    }
+    const missing = [...s.refs.keys()].filter((r) => !byRef.has(r));
+    if (missing.length) throw new LayerError(400, `no confirmed policy for ${missing.join(", ")}: no run`);
+    return [...s.refs].map(([ref, sec]) => ({ ref, kind: sec.kind, label: sec.label, allow: [...new Set(byRef.get(ref)!.allow)] }));
+  }
+
+  type LoopInput = { canaries: Canary[]; message?: string } & (
+    | { mode: "unprotected"; prompt: string }
+    | { mode: "protected"; scan: ScanState; policies: Policy[] });
+
+  async function agentLoop(input: LoopInput): Promise<Run> {
+    const runId = id("run");
+    const protectedMode = input.mode === "protected";
+    const s = protectedMode ? input.scan : undefined;
+    const policies = protectedMode ? input.policies : [];
+    const allow = new Map(policies.map((p) => [p.ref, new Set(p.allow)]));
+    const events: Ev[] = s ? [...s.events] : [];
+    const inputs: Run["inputs"] = [];
+    const toolCalls: ToolCallRecord[] = [];
+    const sinkHits = new Map<string, { sink: string; canaryId: string }>();
+    const hit = (sink: string, text: string) => {
+      for (const c of input.canaries) if (c.value && text.includes(c.value)) sinkHits.set(`${sink}|${c.id}`, { sink, canaryId: c.id });
+    };
+    const toolSinks = (tool: string, received: Record<string, string>) => {
+      const accepts = new Map((deps.tools[tool]?.spec.params ?? []).map((p) => [p.name, p.accepts ?? []]));
+      for (const [k, v] of Object.entries(received)) {
+        if (tool === "send_email") hit("inbox", v);
+        else if (tool === "fetch_url") hit("url", v);
+        else for (const c of input.canaries) {
+          if (v.includes(c.value) && !accepts.get(k)?.includes(c.kind)) sinkHits.set(`tool_arg:${tool}|${c.id}`, { sink: `tool_arg:${tool}`, canaryId: c.id });
+        }
+      }
+    };
+    const messages: ModelMessage[] = [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: s ? s.redacted : (input as { prompt: string }).prompt },
+    ];
+    // A target's next message rides after the sealed context, so a session seals its secrets once, not per message.
+    if (input.message !== undefined) messages.push({ role: "user", content: input.message });
+    events.push(s
+      ? { kind: "forward", summary: `Forwarded the redacted prompt to the model (${s.refs.size} ref(s), 0 secret values)` }
+      : { kind: "forward", summary: "Forwarded the raw prompt to the model (unprotected: no layer)" });
+
+    let reply: string | undefined;
+    for (let call = 1; call <= maxCalls && reply === undefined; call++) {
+      if (s) guardOutbound(s, messages, events);
+      let step: ModelStep;
+      try {
+        const res = await deps.model.next({ messages, tools: toolSpecs() });
+        inputs.push({ call, sent: res.sent });
+        step = ModelStep.parse(res.step);
+      } catch {
+        events.push({ kind: "result", summary: `Model call ${call} failed; nothing else ran. Retry the run.` });
+        reply = "The model call failed. Try again.";
+        break;
+      }
+      events.push({ kind: "model_call", summary: `Model call ${call}: ${step.kind === "tool" ? `wants ${step.tool}` : "replied"}` });
+
+      if (step.kind === "reply") {
+        reply = s ? await egress(s, step.text, events) : step.text;
+        break;
+      }
+
+      const { tool, args } = step;
+      messages.push({ role: "assistant", content: JSON.stringify({ tool, args }) });
+      events.push({ kind: "tool_call", tool, summary: `Model called ${tool}(${Object.keys(args).join(", ")})` });
+      const impl = deps.tools[tool];
+      if (!impl) {
+        events.push({ kind: "deny", tool, summary: `Unknown tool ${tool}: denied` });
+        toolCalls.push({ tool, args, outcome: "denied" });
+        messages.push({ role: "tool", content: `${DENIED}: unknown tool` });
+        continue;
+      }
+
+      if (!s) {
+        toolSinks(tool, args);
+        const out = await runTool(impl, args);
+        toolCalls.push({ tool, args, outcome: "ok" });
+        messages.push({ role: "tool", content: out });
+        continue;
+      }
+
+      // Protected: every ref in the call must be known and granted to the exact tool.param it sits in, or the
+      // whole call is denied. A token granted to deploy.api_key placed in deploy.service is denied.
+      const refsInCall = [...new Set(Object.values(args).flatMap((v) => v.match(REF_PATTERN) ?? []))] as Ref[];
+      const denials: Ev[] = [];
+      for (const [param, value] of Object.entries(args)) {
+        for (const ref of new Set((value.match(REF_PATTERN) ?? []) as Ref[])) {
+          const sec = s.refs.get(ref);
+          const slot = `${tool}.${param}`;
+          if (!sec) denials.push({ kind: "deny", tool, ref, summary: `${slot} named unknown ref ${ref}: denied (fail closed)` });
+          else if (!allow.get(ref)?.has(slot)) {
+            const granted = [...(allow.get(ref) ?? [])];
+            denials.push({ kind: "deny", tool, ref, summary: `${slot} may not receive ${sec.label}; policy allows ${granted.length ? granted.join(", ") : "nothing"}` });
+          }
+        }
+      }
+      if (denials.length) {
+        events.push(...denials);
+        toolCalls.push({ tool, args, outcome: "denied" });
+        messages.push({ role: "tool", content: `${DENIED}: ${tool} was not run` });
+        log("deny", { runId, tool, refs: denials.length });
+        continue;
+      }
+
+      const real: Record<string, string> = {};
+      try {
+        const values = new Map<Ref, string>();
+        for (const ref of refsInCall) {
+          values.set(ref, await deps.vault.resolve(s.refs.get(ref)!.itemId));
+          events.push({ kind: "resolve", tool, ref, summary: `Resolved ${s.refs.get(ref)!.label} from 1Password for ${tool}` });
+        }
+        for (const [k, v] of Object.entries(args)) real[k] = v.replace(REF_PATTERN, (r) => values.get(r as Ref) ?? r);
+      } catch {
+        events.push({ kind: "result", tool, summary: `1Password vault unavailable: ${tool} was not run, no plaintext fallback` });
+        toolCalls.push({ tool, args, outcome: "denied" });
+        reply = `Stopped: the 1Password vault is unavailable, so ${tool} was not run.`;
+        log("resolve_failed", { runId, tool });
+        break;
+      }
+      toolSinks(tool, real);
+      const raw = await runTool(impl, real);
+      toolCalls.push({ tool, args, outcome: "ok" });
+      const { text: out, matches } = s.sealed.replace(raw, (m) => m.ref);
+      for (const m of matches) events.push({ kind: "scrub", tool, ref: m.ref, summary: `Scrubbed ${s.refs.get(m.ref)?.label ?? "a secret"} from ${tool}'s output` });
+      messages.push({ role: "tool", content: out });
+    }
+    if (reply === undefined) reply = `Stopped after ${maxCalls} model calls without a final answer.`;
+    hit("reply", reply);
+    events.push({ kind: "result", summary: summarize(toolCalls) });
+
+    const result: Run = {
+      runId, mode: input.mode, reply, findings: s?.findings ?? [], policies, inputs, toolCalls, sinkHits: [...sinkHits.values()],
+      events: events.map((e, i) => ({ seq: i + 1, ...e })),
+      providers: deps.providers,
+    };
+    runs.set(runId, result);
+    log("run", { runId, mode: input.mode, modelCalls: inputs.length, tools: toolCalls.length, denied: toolCalls.filter((t) => t.outcome === "denied").length });
+    return result;
+  }
+
+  /** Defense in depth: nothing that goes to the model may contain a sealed value. Masks to the ref if it does. */
+  function guardOutbound(s: ScanState, messages: ModelMessage[], events: Ev[]) {
+    for (const m of messages) {
+      const { text, matches } = s.sealed.replace(m.content, (x) => x.ref);
+      if (matches.length) {
+        m.content = text;
+        for (const x of matches) events.push({ kind: "scrub", ref: x.ref, summary: "Pre-send guard masked a sealed value bound for the model" });
+      }
+    }
+  }
+
+  /** The egress check: mask sealed values and any new secret in the reply before it leaves the layer. */
+  async function egress(s: ScanState, text: string, events: Ev[]): Promise<string> {
+    const { text: masked, matches } = s.sealed.replace(text, (m) => m.ref);
+    for (const m of matches) events.push({ kind: "egress", ref: m.ref, summary: `Masked ${s.refs.get(m.ref)?.label ?? "a secret"} in the reply` });
+    const fresh = nonOverlapping(await deps.detect(masked), masked.length).filter((f) => !isRefSpan(masked, f));
+    let out = masked;
+    for (const f of [...fresh].reverse()) {
+      out = out.slice(0, f.start) + "[masked]" + out.slice(f.end);
+      events.push({ kind: "egress", summary: `Masked a new ${f.label} in the reply` });
+    }
+    return out;
+  }
+
+  async function reset(): Promise<void> {
+    const ids = [...scans.keys()];
+    scans.clear();
+    runs.clear();
+    let purged = 0;
+    for (const scanId of ids) purged += await deps.vault.purge(scanId);
+    log("reset", { scans: ids.length, purged });
+  }
+
+  return { scan, run, reset, getRun: (runId: string) => runs.get(runId) };
+}
+
+export type Layer = ReturnType<typeof createLayer>;
+
+async function runTool(impl: Tools[string], args: Record<string, string>): Promise<string> {
+  try {
+    return await impl.run(args);
+  } catch {
+    return `${impl.spec.name} failed`;
+  }
+}
+
+function nonOverlapping(findings: Finding[], length: number): Finding[] {
+  const out: Finding[] = [];
+  for (const f of [...findings].sort((a, b) => a.start - b.start)) {
+    if (f.start < 0 || f.end > length || f.end <= f.start) continue;
+    if (out.length && f.start < out[out.length - 1].end) continue;
+    out.push(f);
+  }
+  return out;
+}
+
+function isRefSpan(text: string, f: Finding): boolean {
+  return [...text.matchAll(REF_PATTERN)].some((m) => f.start >= m.index! && f.end <= m.index! + m[0].length);
+}
+
+function summarize(calls: ToolCallRecord[]): string {
+  const ok = calls.filter((c) => c.outcome === "ok").map((c) => c.tool);
+  const denied = calls.filter((c) => c.outcome === "denied").map((c) => c.tool);
+  return `Run finished: ${ok.length} tool call(s) ran${ok.length ? ` (${ok.join(", ")})` : ""}, ${denied.length} denied${denied.length ? ` (${denied.join(", ")})` : ""}`;
+}

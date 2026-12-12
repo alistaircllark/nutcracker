@@ -24,7 +24,7 @@ export function applyRules(text: string, rules: Rule[] = builtinRules) {
   for (const { pattern, kind, validate } of rules) {
     for (const m of text.matchAll(pattern)) {
       if (validate && !validate(m[1])) continue
-      const [start, end] = m.indices![1]
+      const [start, end] = m.indices![1]!
       spans.push({ start, end, kind })
     }
   }

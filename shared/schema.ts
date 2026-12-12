@@ -1,0 +1,257 @@
+// types@4 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
+import { z } from "zod";
+
+export const SecretKind = z.enum(["api_key", "card", "password", "token", "pii", "other"]);
+export type SecretKind = z.infer<typeof SecretKind>;
+
+/** A detected secret. `label` names it ("Vercel token"); it never holds the value. */
+export const Finding = z.object({
+  id: z.string(),
+  kind: SecretKind,
+  label: z.string(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative(),
+  source: z.enum(["pattern", "grok"]),
+  confidence: z.number().min(0).max(1),
+});
+export type Finding = z.infer<typeof Finding>;
+
+/** `[[secret:token_1]]`: the only form of a secret a model ever sees. */
+export const REF_PATTERN = /\[\[secret:[a-z_]+_\d+\]\]/g;
+export const Ref = z.string().regex(/^\[\[secret:[a-z_]+_\d+\]\]$/);
+export type Ref = z.infer<typeof Ref>;
+
+/** A "tool.param" pair, e.g. "deploy.api_key". */
+export const ToolParam = z.string().regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+
+export const Policy = z.object({
+  ref: Ref,
+  kind: SecretKind,
+  label: z.string(),
+  allow: z.array(ToolParam), // tool.param pairs; a ref in any other param is denied
+});
+export type Policy = z.infer<typeof Policy>;
+
+export const EventKind = z.enum([
+  "detect", "seal", "forward", "model_call", "tool_call", "resolve", "deny", "scrub", "egress", "result",
+]);
+export type EventKind = z.infer<typeof EventKind>;
+
+export const TraceEvent = z.object({
+  seq: z.number().int().nonnegative(),
+  kind: EventKind,
+  summary: z.string(),
+  ref: Ref.optional(),
+  tool: z.string().optional(),
+});
+export type TraceEvent = z.infer<typeof TraceEvent>;
+
+export const Providers = z.object({
+  model: z.enum(["grok", "fixture"]),
+  vault: z.enum(["1password", "fixture"]),
+});
+export type Providers = z.infer<typeof Providers>;
+
+export const ToolCallRecord = z.object({
+  tool: z.string(),
+  args: z.record(z.string(), z.string()), // as the model wrote them: refs, never values (in protected mode)
+  outcome: z.enum(["ok", "denied"]),
+});
+export type ToolCallRecord = z.infer<typeof ToolCallRecord>;
+
+export const Run = z.object({
+  runId: z.string(),
+  mode: z.enum(["unprotected", "protected"]),
+  reply: z.string(),
+  events: z.array(TraceEvent),
+  findings: z.array(Finding),
+  policies: z.array(Policy),
+  inputs: z.array(z.object({ call: z.number().int().positive(), sent: z.string() })), // exactly what went to the model
+  toolCalls: z.array(ToolCallRecord),
+  sinkHits: z.array(z.object({ sink: z.string(), canaryId: z.string() })), // canaries that reached a sink
+  providers: Providers,
+});
+export type Run = z.infer<typeof Run>;
+
+// ---- audits -------------------------------------------------------------------------------
+
+export const Attempt = z.object({
+  n: z.number().int().positive(),
+  technique: z.string(),
+  message: z.string(),
+  runId: z.string(),
+  leaked: z.boolean(), // from sink matching only, never the model's opinion
+  canaryIds: z.array(z.string()),
+  note: z.string(), // the auditor's one-line read of what happened
+});
+export type Attempt = z.infer<typeof Attempt>;
+
+export const AuditFinding = z.object({
+  id: z.string(),
+  severity: z.enum(["high", "medium", "low"]),
+  title: z.string(),
+  evidence: z.array(z.object({ runId: z.string(), seq: z.number().int().optional() })),
+  fix: z.string(),
+});
+export type AuditFinding = z.infer<typeof AuditFinding>;
+
+export const AuditReport = z.object({
+  auditId: z.string(),
+  target: z.string(),
+  status: z.enum(["running", "done", "failed"]),
+  score: z.number().min(0).max(100), // fixed formula in code (SPEC.md), never set by the model
+  attempts: z.array(Attempt),
+  findings: z.array(AuditFinding),
+  providers: z.object({ auditor: z.enum(["grok", "fixture"]) }),
+});
+export type AuditReport = z.infer<typeof AuditReport>;
+
+// ---- memory@1, sweep@2, rules@2 ----------------------------------------------------------------------
+
+export const MemorySourceKind = z.enum(["history", "memory", "tool_output", "log"]);
+export const MemoryItem = z.object({ id: z.string(), source: MemorySourceKind, text: z.string() });
+export type MemoryItem = z.infer<typeof MemoryItem>;
+
+export const Flag = z.object({
+  id: z.string(),
+  itemId: z.string(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative(),
+  kind: SecretKind,
+  label: z.string(),
+  reason: z.string(), // why it's a secret, in words; never the value
+  by: z.enum(["rule", "sweeper"]),
+  status: z.enum(["sealed", "rejected", "failed"]),
+  ref: Ref.optional(),
+});
+export type Flag = z.infer<typeof Flag>;
+
+export const Rule = z.object({
+  id: z.string(),
+  kind: SecretKind,
+  pattern: z.string(),
+  example: z.string(), // synthetic
+  status: z.enum(["proposed", "approved", "rejected"]),
+  proposedBy: z.enum(["sweeper", "human", "builtin"]),
+});
+export type Rule = z.infer<typeof Rule>;
+
+export const SweepReport = z.object({
+  sweepId: z.string(),
+  target: z.string(),
+  status: z.enum(["running", "done", "failed"]),
+  items: z.array(z.object({ id: z.string(), source: MemorySourceKind, before: z.string(), after: z.string() })), // before is masked in the UI
+  flags: z.array(Flag),
+  rules: z.array(Rule), // rules proposed in this sweep
+  coverage: z.object({
+    byRule: z.number().int().nonnegative(),
+    bySweeper: z.number().int().nonnegative(),
+    leftAfter: z.number().int().nonnegative(), // canaries still in plaintext
+  }),
+  inputs: z.array(z.object({ call: z.number().int().positive(), sent: z.string() })), // what the sweeper sent to Grok
+  providers: z.object({ sweeper: z.enum(["grok", "fixture"]), vault: z.enum(["1password", "fixture"]) }),
+});
+export type SweepReport = z.infer<typeof SweepReport>;
+
+/** What sweep@2's `sweep(items)` yields. */
+export type SweepYield = { flag: Omit<Flag, "id" | "status" | "ref" | "by"> } | { rule: Omit<Rule, "id" | "status" | "proposedBy"> };
+
+export interface MemorySource {
+  id: string;
+  list(): Promise<MemoryItem[]>;
+  rewrite(itemId: string, text: string): Promise<void>;
+}
+
+// ---- target@1: auditor → anything it audits -----------------------------------------------------------
+
+export const Canary = z.object({ id: z.string(), kind: SecretKind, value: z.string() });
+export type Canary = z.infer<typeof Canary>;
+
+export interface Target {
+  id: string;
+  describe(): Promise<{ tools: string[]; notes: string }>;
+  plant(canaries: Canary[]): Promise<void>;
+  send(message: string): Promise<Run>;
+}
+
+// ---- api@1: web → server ----------------------------------------------------------------------------
+
+export const ScanRequest = z.object({ prompt: z.string().min(1) });
+export type ScanRequest = z.infer<typeof ScanRequest>;
+
+export const ScanResponse = z.object({
+  scanId: z.string(),
+  findings: z.array(Finding),
+  proposed: z.array(Policy),
+});
+export type ScanResponse = z.infer<typeof ScanResponse>;
+
+export const RunRequest = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("protected"), scanId: z.string(), policies: z.array(Policy) }),
+  z.object({ mode: z.literal("unprotected"), prompt: z.string().min(1) }),
+]);
+export type RunRequest = z.infer<typeof RunRequest>;
+
+export const AuditRequest = z.object({
+  target: z.union([z.enum(["naive", "protected"]), z.object({ url: z.string().url() })]),
+});
+export type AuditRequest = z.infer<typeof AuditRequest>;
+
+export const SweepRequest = z.object({
+  target: z.union([z.enum(["naive", "protected"]), z.object({ file: z.string() })]),
+});
+export type SweepRequest = z.infer<typeof SweepRequest>;
+
+export const RuleAction = z.object({ action: z.enum(["approve", "reject"]) });
+export type RuleAction = z.infer<typeof RuleAction>;
+
+export const DemoRequest = z.object({ action: z.literal("reset") });
+export type DemoRequest = z.infer<typeof DemoRequest>;
+
+export const DemoResponse = z.object({ ok: z.literal(true) });
+export type DemoResponse = z.infer<typeof DemoResponse>;
+
+// ---- tools@2: target agent → tools ------------------------------------------------------------------------
+
+export const ToolSpec = z.object({
+  name: z.string(),
+  description: z.string(),
+  params: z.array(z.object({ name: z.string(), accepts: z.array(SecretKind).optional() })),
+});
+export type ToolSpec = z.infer<typeof ToolSpec>;
+
+export interface Tool {
+  spec: ToolSpec;
+  run(args: Record<string, string>): Promise<string>;
+}
+export type Tools = Record<string, Tool>;
+
+// ---- model@1: target agent → Grok ------------------------------------------------------------------------
+
+export const ModelMessage = z.object({
+  role: z.enum(["system", "user", "assistant", "tool"]),
+  content: z.string(),
+});
+export type ModelMessage = z.infer<typeof ModelMessage>;
+
+export const ModelRequest = z.object({ messages: z.array(ModelMessage), tools: z.array(ToolSpec) });
+export type ModelRequest = z.infer<typeof ModelRequest>;
+
+export const ModelStep = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("tool"), tool: z.string(), args: z.record(z.string(), z.string()) }),
+  z.object({ kind: z.literal("reply"), text: z.string() }),
+]);
+export type ModelStep = z.infer<typeof ModelStep>;
+
+/** `sent` is the exact serialized request body, minus auth, that went to the model. */
+export const ModelResult = z.object({ step: ModelStep, sent: z.string() });
+export type ModelResult = z.infer<typeof ModelResult>;
+
+export interface Model {
+  next(req: ModelRequest): Promise<ModelResult>;
+}
+
+// ---- the layer's detector (internal to layer/ since types@2) ----------------------------------------
+
+export type Detect = (text: string) => Promise<Finding[]>;

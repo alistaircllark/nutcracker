@@ -58,12 +58,12 @@ export function checkProposal({ pattern, example }: { pattern: string; example: 
   try { regex = new RegExp(pattern, "d") } catch { return "rejected" }
   const match = regex.exec(example)
   if (!match?.[1] || dev.some(text => regex.test(text))) return "rejected"
-  const [start, end] = match.indices![1]
+  const [start, end] = match.indices![1]!
   const fresh = match[1].replace(/[a-zA-Z0-9]/g, c =>
     c === "9" ? "0" : c === "z" ? "a" : c === "Z" ? "A" : String.fromCharCode(c.charCodeAt(0) + 1))
   const variant = example.slice(0, start) + fresh + example.slice(end)
   const next = regex.exec(variant)
-  return fresh !== match[1] && next?.indices?.[1]?.[0] === start && next[1] === fresh ? "caught" : "missed"
+  return fresh !== match[1] && next?.indices?.[1]?.[0] === start && next![1] === fresh ? "caught" : "missed"
 }
 
 export async function coverage(set: Scenario[], provider: SweeperProvider, sweepImpl?: typeof sweep) {

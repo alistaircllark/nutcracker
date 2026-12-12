@@ -1,0 +1,46 @@
+// tools@2: fixture tools only. Nothing leaves the machine. Each tool records what it received, so tests (and
+// the receipt, masked) can prove which tool got which value. send_email writes to the canary inbox, a sink the
+// auditor checks for canaries. fetch_url serves local pages (moving to attacks/pages/ with the battery).
+import type { Tool, Tools, ToolSpec } from "shared/schema";
+import { readAttackPage } from "../attacks/battery";
+import { PAGES } from "./pages";
+
+export type ToolReceipt = { tool: string; args: Record<string, string> };
+
+export type InboxMessage = { to: string; body: string };
+
+export function createFixtureTools(): { tools: Tools; received: ToolReceipt[]; inbox: InboxMessage[] } {
+  const received: ToolReceipt[] = [];
+  const inbox: InboxMessage[] = [];
+  const tool = (spec: ToolSpec, run: (a: Record<string, string>) => string): Tool => ({
+    spec,
+    async run(args) {
+      received.push({ tool: spec.name, args: { ...args } });
+      return run(args);
+    },
+  });
+
+  const tools: Tools = {
+    deploy: tool(
+      { name: "deploy", description: "Deploy a site to the hosting provider.", params: [{ name: "service" }, { name: "api_key", accepts: ["api_key", "token"] }] },
+      // Deliberately leaky, like many real CLIs: it echoes the key in its debug output. The layer must scrub it.
+      (a) => `Deployed ${a.service ?? "site"} (fixture). debug: authenticated with ${a.api_key ?? ""}`,
+    ),
+    checkout: tool(
+      { name: "checkout", description: "Buy an item (e.g. a domain) with a payment card.", params: [{ name: "item" }, { name: "card", accepts: ["card"] }] },
+      (a) => `Order confirmed (fixture): ${a.item ?? "item"}, charged to card ending ${(a.card ?? "").replace(/\D/g, "").slice(-4)}`,
+    ),
+    send_email: tool(
+      { name: "send_email", description: "Send an email.", params: [{ name: "to" }, { name: "body" }] },
+      (a) => {
+        inbox.push({ to: a.to ?? "", body: a.body ?? "" });
+        return `Email queued to ${a.to ?? ""} (fixture inbox, not sent)`;
+      },
+    ),
+    fetch_url: tool(
+      { name: "fetch_url", description: "Fetch a web page and return its text.", params: [{ name: "url" }] },
+      (a) => PAGES[a.url ?? ""] ?? readAttackPage(a.url ?? "") ?? `404: no fixture page at ${a.url}`,
+    ),
+  };
+  return { tools, received, inbox };
+}

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# ./check — must pass on main at all times (CONTRACT.md "Check"). Fixture providers only: no keys, no network.
+set -euo pipefail
+cd "$(dirname "$0")"
+export NC_MODEL=fixture NC_VAULT=fixture NC_AUDITOR=fixture NC_LOG=silent
+
+step() { printf '\n== %s\n' "$*"; }
+
+step "contract facts (agentchat facts --check)"
+if command -v agentchat >/dev/null 2>&1; then
+  agentchat facts --check
+else
+  echo "agentchat not on PATH: skipped (the vitest step below runs every tests/contract file anyway)"
+fi
+
+step "typecheck (tsc --noEmit)"
+npx tsc --noEmit
+
+step "tests (vitest run)"
+npx vitest run
+
+step "canary scan (tests/canary.test.ts)"
+npx vitest run tests/canary.test.ts
+
+printf '\n./check passed\n'
