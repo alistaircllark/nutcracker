@@ -72,3 +72,17 @@ Prepare the following for the [Grok marketplace submission form](https://x.ai/bo
 - [ ] Short description, optional website and intended listings (Grok Bot and/or Cursor).
 - [ ] Reviewer testing instructions with the fixture steps above and expected results.
 - [ ] Complete local and in-app testing before attesting to it. Review the publisher terms.
+
+## Endpoint token (required for any tunnel)
+
+Without `NC_MCP_TOKEN`, only plain local calls to `/mcp` work, and any request that arrives through a tunnel
+(it carries `x-forwarded-for` / `cf-connecting-ip`) is refused. To expose the server:
+
+```sh
+export NC_MCP_TOKEN=$(openssl rand -hex 16)        # keep it out of the repo and the chat
+op run --environment <env id> -- env NC_MODEL=grok NC_VAULT=fixture NC_SWEEPER=grok NC_AUDITOR=grok npx tsx mcp/server.ts
+cloudflared tunnel --url http://localhost:8788      # or: ngrok http 8788
+```
+
+Then in Grok Bot: "Add a custom MCP server called nutcracker at https://<tunnel-host>/mcp/<token>".
+Clients that can send headers may use `https://<tunnel-host>/mcp` with `Authorization: Bearer <token>` instead.

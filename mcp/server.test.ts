@@ -2,7 +2,8 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authorized } from "./server";
 import * as canary from "../evals/canary";
 import * as fixture from "../layer/vault/fixture";
 import { logLines } from "../server/log";
@@ -233,4 +234,21 @@ it("sends masked token positions to the Grok adapter and fails closed on an inva
   const failed = await call("nutcracker_sweep", { text: `wifi is ${wifi}` });
   expect(failed.result.isError).toBe(true);
   expect(failed.result.structuredContent).toBeUndefined();
+});
+
+describe("endpoint token", () => {
+  it("without NC_MCP_TOKEN: local /mcp only, tunnel-forwarded requests refused", () => {
+    delete process.env.NC_MCP_TOKEN;
+    expect(authorized("/mcp", {})).toBe(true);
+    expect(authorized("/mcp", { "x-forwarded-for": "1.2.3.4" })).toBe(false);
+    expect(authorized("/mcp", { "cf-connecting-ip": "1.2.3.4" })).toBe(false);
+  });
+  it("with NC_MCP_TOKEN: /mcp/<token> or a bearer header", () => {
+    process.env.NC_MCP_TOKEN = "t0k3n-abc";
+    expect(authorized("/mcp/t0k3n-abc", { "x-forwarded-for": "1.2.3.4" })).toBe(true);
+    expect(authorized("/mcp/wrong", {})).toBe(false);
+    expect(authorized("/mcp", {})).toBe(false);
+    expect(authorized("/mcp", { authorization: "Bearer t0k3n-abc" })).toBe(true);
+    delete process.env.NC_MCP_TOKEN;
+  });
 });

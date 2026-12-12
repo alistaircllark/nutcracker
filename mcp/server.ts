@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
 import plugin from "./plugin.json" with { type: "json" };
@@ -32,6 +33,22 @@ async function readBody(req: IncomingMessage) {
   return JSON.parse(Buffer.concat(buffers).toString("utf8")) as unknown;
 }
 
+/**
+ * Who may call. With NC_MCP_TOKEN set, the URL must be /mcp/<token> (or send "Authorization: Bearer <token>").
+ * Without it, only plain local calls to /mcp work: a request carrying a proxy header (a tunnel such as
+ * cloudflared or ngrok forwards as localhost) is refused, so a tunnel can't expose an open endpoint by accident.
+ */
+export function authorized(url: string, headers: Record<string, string | string[] | undefined>): boolean {
+  const token = process.env.NC_MCP_TOKEN;
+  const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  if (token) {
+    const bearer = String(headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    return (url.startsWith("/mcp/") && same(url.slice(5).split("?")[0], token)) || (url === "/mcp" && !!bearer && same(bearer, token));
+  }
+  const proxied = ["x-forwarded-for", "cf-connecting-ip", "x-forwarded-host", "forwarded"].some((h) => headers[h] !== undefined);
+  return url === "/mcp" && !proxied;
+}
+
 export function createMcpServer() {
   const tools = createMcpTools();
   const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`]);
@@ -42,7 +59,7 @@ export function createMcpServer() {
     if (req.headers.origin !== undefined && !origins.has(req.headers.origin)) {
       return json(res, 403, { error: "Origin denied" });
     }
-    if (req.url !== "/mcp") return json(res, 404, { error: "Not found" });
+    if (!authorized(req.url ?? "", req.headers)) return json(res, 404, { error: "Not found" });
     if (req.method !== "POST") {
       res.setHeader("Allow", "POST");
       return json(res, 405, { error: "POST required" });
