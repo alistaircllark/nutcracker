@@ -9,7 +9,8 @@ const providers = providersFromEnv();
 const deps = depsFor(providers);
 const planner = auditPlannerFromEnv();
 const layer = createLayer(deps);
-const app = createApp(layer, createAudits(layer, deps.tools, { planner }));
+deps.rules.useSecretCheck(layer.containsSealed); // rules@2 check 4: no learned rule may carry a sealed value
+const app = createApp(layer, createAudits(layer, deps.tools, { planner }), { rules: deps.rules });
 const port = Number(process.env.PORT ?? 8787);
 
 serve({ fetch: app.fetch, port }, () => log("listening", { port, ...providers, auditor: planner.provider ?? "fixture" }));

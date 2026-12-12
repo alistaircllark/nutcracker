@@ -3,6 +3,7 @@ import type { MemoryItem } from "shared/schema"
 import dev from "./clean/dev.json" with { type: "json" }
 import test from "./clean/test.json" with { type: "json" }
 import { detectPatterns } from "../layer/patterns"
+import { checkProposal as vetProposal } from "../layer/rules"
 
 type Span = { start: number; end: number }
 
@@ -39,17 +40,11 @@ function seal(item: MemoryItem, hits: Hit[]) {
   return { item: { ...item, text }, runs }
 }
 
-export function checkProposal({ pattern, example }: { pattern: string; example: string }) {
-  let regex: RegExp
-  try { regex = new RegExp(pattern, "d") } catch { return "rejected" }
-  const match = regex.exec(example)
-  if (!match?.[1] || dev.some(text => regex.test(text))) return "rejected"
-  const [start, end] = match.indices![1]!
-  const fresh = match[1].replace(/[a-zA-Z0-9]/g, c =>
-    c === "9" ? "0" : c === "z" ? "a" : c === "Z" ? "A" : String.fromCharCode(c.charCodeAt(0) + 1))
-  const variant = example.slice(0, start) + fresh + example.slice(end)
-  const next = regex.exec(variant)
-  return fresh !== match[1] && next?.indices?.[1]?.[0] === start && next![1] === fresh ? "caught" : "missed"
+// rules@2's vetting lives in the layer (one implementation, layer/rules.ts): safety, its example, a fresh value
+// of the same shape, no match in evals/clean/dev.json. "missed" = it memorized instead of generalizing.
+export function checkProposal(p: { pattern: string; example: string }) {
+  const v = vetProposal(p, { clean: dev })
+  return v.ok ? "caught" : v.stage === "fresh" ? "missed" : "rejected"
 }
 
 export async function coverage(set: Scenario[], provider: SweeperProvider, detect: typeof sweep = sweep) {

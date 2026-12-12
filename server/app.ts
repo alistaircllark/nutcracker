@@ -1,12 +1,15 @@
 // api@1 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
-import { AuditRequest, DemoRequest, RunRequest, ScanRequest } from "shared/schema";
+import { AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
 import type { Audits } from "./audits";
+import { type RulesEngine, RuleError } from "../layer/rules";
 import { log } from "./log";
 
-export function createApp(layer: Layer, audits: Audits) {
+export type AppParts = { rules?: RulesEngine };
+
+export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   const app = new Hono();
 
   app.use("*", async (c, next) => {
@@ -15,7 +18,7 @@ export function createApp(layer: Layer, audits: Audits) {
   });
 
   app.onError((err, c) => {
-    if (err instanceof LayerError) return c.json({ error: err.message }, err.status);
+    if (err instanceof LayerError || err instanceof RuleError) return c.json({ error: err.message }, err.status);
     log("error", { name: err.name });
     return c.json({ error: "internal error" }, 500);
   });
@@ -44,10 +47,17 @@ export function createApp(layer: Layer, audits: Audits) {
     const report = audits.get(c.req.param("id"));
     return report ? c.json(report) : c.json({ error: "unknown audit" }, 404);
   });
+  // rules@2: a human approves or rejects a proposed rule. An auto-rejected rule can't be approved (409).
+  app.post("/api/rules/:id", async (c) => {
+    const { action } = await body(c.req.raw, RuleAction);
+    if (!parts.rules) throw new LayerError(503, "the rules engine is not wired");
+    return c.json(action === "approve" ? parts.rules.approve(c.req.param("id")) : parts.rules.reject(c.req.param("id")));
+  });
   app.post("/api/demo", async (c) => {
     await body(c.req.raw, DemoRequest);
     await audits.settle();
     audits.clear();
+    parts.rules?.reset();
     try {
       await layer.reset();
     } catch {

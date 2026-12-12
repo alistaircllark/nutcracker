@@ -5,7 +5,7 @@ import { fixturePlanner, grokPlanner, type Planner } from "../auditor/audit";
 import { createGrokModel } from "../targets/grok-model";
 import { createOnePasswordVault } from "../layer/vault/onepassword";
 import { createFixtureModel } from "../targets/fixture-model";
-import { detectWithPatterns } from "../layer/detect";
+import { createRules, type RulesEngine } from "../layer/rules";
 import { createFixtureTools } from "../tools/fixture";
 import type { LayerDeps } from "../layer/pipeline";
 import { createFixtureVault } from "../layer/vault/fixture";
@@ -28,11 +28,14 @@ const needs = (env: NodeJS.ProcessEnv, name: string, why: string) => {
   if (!env[name]) throw new Error(`${why} needs ${name}: run under \`op run --environment <id> -- npm run dev\``);
 };
 
-export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.env): LayerDeps {
+export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.env): LayerDeps & { rules: RulesEngine } {
   if (providers.model === "grok") needs(env, "XAI_API_KEY", "NC_MODEL=grok");
   if (providers.vault === "1password") needs(env, "OP_SERVICE_ACCOUNT_TOKEN", "NC_VAULT=1password");
+  // rules@2: the layer detects with the approved rules only (built-ins, plus learned rules a human approved).
+  const rules = createRules();
   return {
-    detect: detectWithPatterns,
+    rules,
+    detect: async (text) => rules.detect(text),
     vault: providers.vault === "1password" ? createOnePasswordVault() : createFixtureVault(),
     model: providers.model === "grok" ? createGrokModel({ model: env.NC_GROK_MODEL || undefined }) : createFixtureModel(),
     tools: createFixtureTools().tools,

@@ -44,7 +44,7 @@ type ScanState = {
 
 /** A failure the route turns into an HTTP status. Messages never carry values. */
 export class LayerError extends Error {
-  constructor(readonly status: 400 | 404 | 503, message: string) {
+  constructor(readonly status: 400 | 404 | 409 | 503, message: string) {
     super(message);
   }
 }
@@ -303,7 +303,13 @@ export function createLayer(deps: LayerDeps) {
     log("reset", { scans: ids.length, purged });
   }
 
-  return { scan, run, reset, getRun: (runId: string) => runs.get(runId) };
+  /** Whether text contains any value sealed in this layer's sessions (keyed hashes; no plaintext kept). */
+  function containsSealed(text: string): boolean {
+    for (const s of scans.values()) if (s.sealed.find(text).length) return true;
+    return false;
+  }
+
+  return { scan, run, reset, containsSealed, getRun: (runId: string) => runs.get(runId) };
 }
 
 export type Layer = ReturnType<typeof createLayer>;

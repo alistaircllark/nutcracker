@@ -3,7 +3,7 @@
 import type { Planner } from "../auditor/audit";
 import type { Model, ModelRequest, ModelResult, Policy, Run, ScanResponse } from "shared/schema";
 import { createFixtureModel } from "../targets/fixture-model";
-import { detectWithPatterns } from "../layer/detect";
+import { createRules } from "../layer/rules";
 import { createApp } from "../server/app";
 import { createAudits } from "../server/audits";
 import { createLayer } from "../layer/pipeline";
@@ -23,9 +23,11 @@ export function harness(opts: { model?: Model; planner?: Planner } = {}) {
       return inner.next(req);
     },
   };
-  const layer = createLayer({ detect: detectWithPatterns, vault, model, tools, providers: FIXTURE_PROVIDERS });
+  const rules = createRules();
+  const layer = createLayer({ detect: async (t) => rules.detect(t), vault, model, tools, providers: FIXTURE_PROVIDERS });
+  rules.useSecretCheck(layer.containsSealed);
   const audits = createAudits(layer, tools, { planner: opts.planner });
-  const app = createApp(layer, audits);
+  const app = createApp(layer, audits, { rules });
   const responses: string[] = []; // every response body, for the canary scan
 
   async function call(method: string, path: string, body?: unknown) {
@@ -40,7 +42,7 @@ export function harness(opts: { model?: Model; planner?: Planner } = {}) {
   }
 
   return {
-    app, layer, audits, tools, vault, received, inbox, modelRequests, responses, call,
+    app, layer, audits, rules, tools, vault, received, inbox, modelRequests, responses, call,
     scan: async (prompt: string) => (await call("POST", "/api/scan", { prompt })).json as ScanResponse,
     protectedRun: async (scanId: string, policies: Policy[]) =>
       (await call("POST", "/api/run", { mode: "protected", scanId, policies })).json as Run,
