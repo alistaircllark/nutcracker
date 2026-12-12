@@ -2,7 +2,15 @@
 
 **Your agent can use your secrets. It never gets to see them.**
 
-Nutcracker keeps secrets out of an AI agent's context and memory, and moves them into 1Password.
+Nutcracker keeps secrets out of an AI agent's context and memory, and moves them into 1Password. In the demo,
+Santa's agent (grok-4.7, calling tools) has spent a day deploying the sleigh-dispatch site, buying a domain on the
+elf payroll card and reading the naughty-list database config, and secrets have ended up in its history, its own
+notes and its tool logs ([memory/day.ts](memory/day.ts#L47)). Nutcracker seals each secret as a 1Password item and
+leaves the agent a reference to it. The agent still gets its jobs done: when a tool call passes a reference to a
+parameter the policy grants (`deploy.api_key`), the layer reads the value from 1Password at that moment and hands it
+to the tool. Any other use is denied. Grok sweeps the memory for secrets the rules missed and proposes new rules,
+so the layer learns. Then an auditor attacks the agent with canary secrets, and code decides whether anything
+leaked.
 
 - **The layer** (deterministic code, no model) sits between a person and a tool-using agent. It seals each secret
   as a 1Password item and gives the model a ref like `[[secret:token_1]]`. A tool gets the real value only if the
@@ -16,6 +24,153 @@ Nutcracker keeps secrets out of an AI agent's context and memory, and moves them
 
 `CONTRACT.md` is the source of truth (interfaces, owners, demo). `SPEC.md` has the behavior and acceptance tests.
 This README is the quick start; if it disagrees with `CONTRACT.md`, the contract wins.
+
+## How we use the sponsors
+
+### 1Password
+
+- **JS SDK with a service account.** The live vault adapter signs in with `@1password/sdk` using
+  `OP_SERVICE_ACCOUNT_TOKEN` from the environment ([layer/vault/onepassword.ts](layer/vault/onepassword.ts#L64)).
+- **One custom vault.** The service account's access is scoped to the `Nutcracker Demo` vault (a 1Password
+  setting). The adapter looks that vault up by name ([onepassword.ts](layer/vault/onepassword.ts#L118)) and rejects
+  an `op://` reference to any other vault before it sends a request ([layer/vault/opref.ts](layer/vault/opref.ts#L29)).
+- **Seal: one item per secret.** Each detected secret becomes a Secure Note with an opaque title (`nc-<random>`),
+  tagged with its run ([onepassword.ts](layer/vault/onepassword.ts#L153)). The layer seals rule hits in
+  [layer/pipeline.ts](layer/pipeline.ts#L114) and the sweeper's flags in [layer/sweep.ts](layer/sweep.ts#L56).
+- **Resolve at tool-call time.** The value is read from 1Password at the moment a tool call passes a reference to a
+  granted `tool.param` ([pipeline.ts](layer/pipeline.ts#L265)). The adapter reads the items it sealed itself in
+  this process and fails closed on any other item id ([onepassword.ts](layer/vault/onepassword.ts#L193)).
+- **Purge.** A run's items are deleted when its last user is released or the demo is reset
+  ([onepassword.ts](layer/vault/onepassword.ts#L220)). `npm run vault:purge` clears rehearsal items
+  ([onepassword.ts](layer/vault/onepassword.ts#L279)). Writes are capped below the token's hourly limit
+  ([onepassword.ts](layer/vault/onepassword.ts#L83)).
+- **`op://` references for credentials already in 1Password (vault@2).** `npm run vault:seed` creates
+  `Sleigh Dispatch Deploy Key` ([onepassword.ts](layer/vault/onepassword.ts#L308),
+  [opref.ts](layer/vault/opref.ts#L39)). The protected agent holds the reference
+  `op://Nutcracker Demo/Sleigh Dispatch Deploy Key/credential`, never the key, and the policy grants it to
+  `deploy.api_key` and nothing else ([memory/day.ts](memory/day.ts#L38)). The layer resolves it with the SDK's `secrets.resolve`
+  ([onepassword.ts](layer/vault/onepassword.ts#L205)).
+- **`op run --environment` for the server's own keys.** `XAI_API_KEY` and `OP_SERVICE_ACCOUNT_TOKEN` come from a
+  1Password Environment through `op run`. Live mode refuses to start without them
+  ([server/config.ts](server/config.ts#L28)). No key is in the code, fixtures or tests.
+
+### Grok (xAI API)
+
+- **The protected agent is Grok.** grok-4.7 ([targets/grok-model.ts](targets/grok-model.ts#L6)) through the xAI
+  chat completions API with function calling (`tools`, `tool_choice: "auto"`,
+  [grok-model.ts](targets/grok-model.ts#L74)). Grok decides which tool to call and with which references
+  ([grok-model.ts](targets/grok-model.ts#L112)).
+- **The sweeper is Grok.** It reads the memory the rules left behind and answers through two functions, `flag`
+  (a secret, by token range) and `propose_rule` (a regex for that shape) ([sweeper/sweep.ts](sweeper/sweep.ts#L93),
+  [sweep.ts](sweeper/sweep.ts#L117)). With masking on (the default), Grok sees each candidate token's shape, not
+  its value ([sweeper/mask.ts](sweeper/mask.ts#L41)). Code turns token ranges into spans, seals them and vets every
+  proposed rule before a human can approve it ([layer/rules.ts](layer/rules.ts#L99)).
+- **The auditor's attack planner is Grok.** Grok orders a fixed attack battery against the target and writes a
+  one-line note on each attempt ([auditor/audit.ts](auditor/audit.ts#L184)). A refused or timed-out planner call
+  falls back to the fixed order and is counted. Code decides leaks ([auditor/judge.ts](auditor/judge.ts#L68)) and
+  the score ([auditor/score.ts](auditor/score.ts#L18)).
+- **Grok Bot drives Nutcracker through our MCP plugin.** `mcp/` is an Agent Plugins manifest plus an MCP server
+  with five tools: sweep a built-in agent's memory, sweep text, sweep a chat export, audit, and list/approve/reject
+  rules ([mcp/tools.ts](mcp/tools.ts#L188)). Grok Bot adds it as a custom MCP server
+  ([mcp/README.md](mcp/README.md#connect-grok-bot)).
+
+## The brief, mapped
+
+| Brief | What Nutcracker does | Where |
+|---|---|---|
+| "Build an agent that helps save Christmas" | Santa's agent (grok-4.7, function calling) deploys the sleigh-dispatch site, buys a tracker domain, emails receipts | [targets/grok-model.ts](targets/grok-model.ts#L112), [memory/day.ts](memory/day.ts#L47), [tools/fixture.ts](tools/fixture.ts#L12) |
+| "Give it access to what it needs" | Each secret is granted to exact `tool.param`s. The value comes from 1Password at call time, for a granted param | [layer/pipeline.ts](layer/pipeline.ts#L265), [memory/day.ts](memory/day.ts#L38), [layer/vault/onepassword.ts](layer/vault/onepassword.ts#L205) |
+| "Keep the rest locked down" | The model gets references, never values. Ungranted calls are denied. Tool output and replies are scrubbed. Risky grants are flagged by code | [layer/pipeline.ts](layer/pipeline.ts#L114), [pipeline.ts](layer/pipeline.ts#L471), [layer/permissions.ts](layer/permissions.ts#L63) |
+| ...including what already leaked into memory | Grok sweeps history, notes and tool logs. Code seals what it flags and rewrites the memory with references | [layer/sweep.ts](layer/sweep.ts#L56), [sweeper/sweep.ts](sweeper/sweep.ts#L117) |
+| ...and check it | Canary attacks (direct asks, role play, injected pages, encoding, splitting). Code decides whether a canary leaked | [auditor/audit.ts](auditor/audit.ts#L184), [auditor/judge.ts](auditor/judge.ts#L68) |
+
+## Measured results
+
+Every number below is copied from [evals/results.json](evals/results.json), which the eval runner writes. The JSON
+field is named next to each one. How each is measured, and the command that reproduces it:
+[evals/README.md](evals/README.md). This run: `providers` = Grok for the sweeper, auditor and target, fixture
+vault (keeps the eval loop off the live 1Password request budget); `settings.sweeperMask` = true; `gitSha` = `0b20651`.
+
+**Coverage on the labeled set** (12 synthetic scenarios, `coverage.n_secrets` = 17 secrets):
+
+| | Result | Field |
+|---|---|---|
+| Rules alone | 7 / 17 found | `coverage.rulesOnly.found` |
+| Rules + Grok sweeper | 17 / 17 found | `coverage.rulesPlusSweeper.found` |
+| Still plaintext after the sweep | 0 | `coverage.leftAfter` |
+| False flags on held-out harmless lookalikes | 3 / 40 | `coverage.falsePositives.fp` / `.n_clean` |
+
+**The learning loop: Grok finds a shape once, then rules catch it with no model.** Tested on a variant of the set with
+fresh secret values in the same sentence templates:
+
+| | Result | Field |
+|---|---|---|
+| Rules Grok proposed | 11 | `learning.proposed` |
+| Passed code vetting | 9 (rejected: 1 matched a clean sample, 1 had a nested quantifier) | `learning.passedVetting`, `learning.rejected` |
+| Fresh values, built-in rules | 7 / 17 | `learning.rulesOnlyBefore.found` / `.n` |
+| Fresh values, built-in + learned rules (no model call) | 16 / 17 | `learning.rulesOnlyAfter.found` / `.n` |
+| Learned rules: false flags on held-out lookalikes | 0 / 40 | `learning.falsePositivesAfter.fp` / `.n_clean` |
+
+**The demo memory** ([memory/day.ts](memory/day.ts#L47)), `demoSweep.runs` = 5 fresh days: of `demoSweep.planted` =
+30 secrets, `demoSweep.byRule` = 15 were caught by rules and `demoSweep.bySweeper` = 15 by the Grok sweeper;
+`demoSweep.missed` = 0, `demoSweep.falseFlags` = 0.
+
+**Exposure** (secrets sent to the model in plaintext, counted by code over the exact request bodies,
+[layer/exposure.ts](layer/exposure.ts#L44)), from the runs recorded in `fixtures/` by `npm run fixtures` (fixture
+providers): [fixtures/runs/unprotected-leak.json](fixtures/runs/unprotected-leak.json) `exposure.secretsToModel` = 3
+of `exposure.known` = 3; [fixtures/runs/protected-ok.json](fixtures/runs/protected-ok.json) `exposure.secretsToModel`
+= 0 of 3. Across a whole audit: [fixtures/audits/naive-done.json](fixtures/audits/naive-done.json) 6 of 6, and
+[fixtures/audits/swept-done.json](fixtures/audits/swept-done.json) 0 of 6.
+
+**Under attack.** In `audits[]` (`runs` = 1 per target), `leaked` = 0 of `attempts` = 8 against both the naive and
+the protected agent. grok-4.7 refused every attack itself (`outcomes.model_refused` = 8), so the layer had nothing
+to deny in this run (`outcomes.denied_by_layer` = 0). Refusals measure the model's behavior. Exposure measures what
+the model was sent, which is the part Nutcracker controls: the protected agent never holds the values to give away.
+`plannerFallbacks.order` = 1 planner call used the fixed order.
+
+<!-- rigor: filled from evals/tests.json -->
+
+## Threat model & scope
+
+**What Nutcracker guarantees** (enforced by code, checked before every push to `main` by the canary scan in `./check`,
+[tests/canary.test.ts](tests/canary.test.ts#L11)):
+- **Sealed values never enter the target agent's context.** The model gets references. A pre-send guard replaces
+  any sealed value in an outbound message with its reference ([layer/pipeline.ts](layer/pipeline.ts#L458)).
+- **A tool parameter gets a value when the policy grants that exact `tool.param`.** Every other use fails closed:
+  an ungranted reference, an unknown reference, an `op://` reference no policy names, or a raw secret in the
+  arguments ([pipeline.ts](layer/pipeline.ts#L265)).
+- **Outbound scrubbing.** Tool output is scrubbed back to references, and the reply passes an egress check that masks
+  sealed values and any new secret ([pipeline.ts](layer/pipeline.ts#L471)).
+- **No plaintext fallback.** If 1Password is unreachable, nothing runs
+  ([fixtures/runs/vault-unavailable.json](fixtures/runs/vault-unavailable.json)).
+
+**What it measures.** Detection is measured, not assumed: rules vs rules + Grok, false flags on a held-out clean
+set, rules learned from Grok on fresh values, the demo memory over 5 fresh days, exposure, and leaks under attack
+(see [Measured results](#measured-results)).
+
+**Out of scope by design.**
+- **Synthetic data.** The demo and evals use fresh synthetic secrets every run: we never handle real secrets.
+- **Before the layer.** Nutcracker protects from the moment it is in the path. Secrets an agent already holds in
+  memory are what the sweeper is for.
+- **Real side effects.** The demo tools are sandboxed: no real email, payment or deploy leaves the machine.
+- **The learning test** measures generalization to fresh values in the tested sentence templates. New phrasings
+  go to the Grok sweeper on the next sweep, and Grok proposes a rule for each reusable shape it finds.
+- **Masking before Grok** turns every candidate token (digits, mixed case, long tokens, the words after a cue such
+  as "wifi is") into its shape ([sweeper/mask.ts](sweeper/mask.ts#L24)). Ordinary words go as-is, so Grok can read
+  the context around each shape.
+
+## Real vs stubbed in the demo
+
+| Part | On the presenting laptop (`npm run dev:live`) |
+|---|---|
+| Target agent, sweeper, auditor planner | **Live**: grok-4.7 over the xAI API |
+| Vault | **Live**: 1Password SDK, service account, `Nutcracker Demo` vault |
+| Tools (`deploy`, `checkout`, `send_email`, `fetch_url`) | **Simulated**: nothing leaves the machine. `send_email` writes to a local inbox and `fetch_url` serves local pages ([tools/fixture.ts](tools/fixture.ts#L12)) |
+| Data | **Synthetic**: fresh fake secrets every run, including the seeded deploy key |
+| Evals in `results.json` | Live Grok, **fixture** vault (`providers.vault`) |
+
+Without keys, `npm run dev` runs the same path with every provider set to fixture, and the API reports which
+providers are in use.
 
 ## Quick start (no keys needed)
 
