@@ -376,7 +376,7 @@ describe("API backend", () => {
         yield { rule: { kind: "password", pattern: "door code ([0-9]{6})", example: "the reindeer stable door code 000000" } };
       }
     } };
-    const { requests, agents } = await connect(true, learner);
+    const { requests, agents, rules } = await connect(true, learner);
     const safe = (out: unknown) => {
       const raw = JSON.stringify(out);
       for (const c of agents.get("naive").planted) expect(raw.includes(c.value)).toBe(false);
@@ -398,6 +398,10 @@ describe("API backend", () => {
     const approved = await call("nutcracker_rules", { action: "approve", id });
     safe(approved);
     expect(approved.result.structuredContent.rule.status).toBe("approved");
+    // api@7: the sweep and the decision are both stamped as Grok Bot's.
+    const listed = await (await http(new URL("/api/sweeps", process.env.NC_API_URL))).json() as { sweeps: { startedBy: string }[] };
+    expect(listed.sweeps.map(s => s.startedBy)).toEqual(["grok-bot"]);
+    expect(rules.get(id)?.decidedBy).toBe("grok-bot");
 
     // A fresh day of use: a new door code, caught by the approved rule before the sweeper reads anything.
     const second = await call("nutcracker_sweep_memory", { target: "naive" });

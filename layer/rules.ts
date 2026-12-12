@@ -220,6 +220,9 @@ function fromStored(row: unknown): Entry | undefined {
 const toStored = (e: Entry): StoredRule => ({ ...e.rule, proposedBy: e.rule.proposedBy as StoredRule["proposedBy"], ...(e.reason ? { reason: e.reason } : {}) });
 
 export type RulesEngine = ReturnType<typeof createRules>;
+type Decider = NonNullable<Rule["decidedBy"]>;
+/** api@7: the 409 message for approve/reject on a built-in rule (HTTP and MCP). */
+export const BUILTIN_LOCKED = "built-in rules can't be approved or rejected";
 
 export function createRules(opts: {
   clean?: string[];
@@ -357,7 +360,7 @@ export function createRules(opts: {
     return { rule: view(entry), reason };
   }
 
-  function apply(e: Entry, action: "approve" | "reject") {
+  function apply(e: Entry, action: "approve" | "reject", by: Decider) {
     if (action === "approve") {
       if (e.rule.status === "rejected") throw new RuleError(409, `rule was rejected automatically: ${e.reason ?? "a human rejected it"}`);
       e.rule.status = "approved";
@@ -365,16 +368,19 @@ export function createRules(opts: {
       e.rule.status = "rejected";
       e.reason ??= "rejected by a human";
     }
+    e.rule.decidedBy = by; // types@10
   }
 
-  function setStatus(id: string, action: "approve" | "reject"): Rule {
-    if (file && !isBuiltin(id)) {
+  function setStatus(id: string, action: "approve" | "reject", by: Decider = "web"): Rule {
+    // api@7: built-ins are code, not proposals. Nobody (the site, an MCP caller, Grok Bot) can switch one off.
+    if (isBuiltin(id)) throw new RuleError(409, BUILTIN_LOCKED);
+    if (file) {
       // Under the lock, on the file's current row (re-vetted on load), so a stale copy in this process can't win.
       const rule = file.mutate((d) => {
         const i = d.rules.findIndex((r) => (r as { id?: unknown })?.id === id);
         const e = i >= 0 ? fromStored(d.rules[i]) : undefined;
         if (!e) throw new RuleError(404, "unknown rule");
-        apply(e, action);
+        apply(e, action, by);
         d.rules[i] = toStored(e);
         applyHits(d);
         return view(e);
@@ -384,7 +390,7 @@ export function createRules(opts: {
     }
     const e = entries.get(id);
     if (!e) throw new RuleError(404, "unknown rule");
-    apply(e, action);
+    apply(e, action, by);
     return view(e);
   }
 
@@ -400,12 +406,14 @@ export function createRules(opts: {
     reason: (id: string) => lookup(id)?.reason,
     detect,
     propose,
-    approve: (id: string) => setStatus(id, "approve"),
-    reject: (id: string) => setStatus(id, "reject"),
+    approve: (id: string, by?: Decider) => setStatus(id, "approve", by),
+    reject: (id: string, by?: Decider) => setStatus(id, "reject", by),
     /** Check 4 also asks this (e.g. the layer's sealed sessions), set once the layer exists. */
     useSecretCheck(fn: (s: string) => boolean) { secretCheck = fn; },
     /** Drops every learned rule; built-ins stay. In store mode it empties the file, so every process starts fresh. */
     reset() {
+      // Built-ins refuse approve/reject (api@7); restoring them anyway keeps reset a full reset if that ever changes.
+      for (const e of entries.values()) if (e.rule.proposedBy === "builtin") { e.rule.status = "approved"; delete e.rule.decidedBy; }
       if (file) {
         pendingHits.clear();
         file.mutate((d) => { d.rules = []; });

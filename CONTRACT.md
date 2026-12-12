@@ -37,10 +37,11 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@9: shared/schema.ts → everyone
+### types@10: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
+- **types@10:** `type StartedBy = "web" | "grok-bot"` (`"grok-bot"` = the Nutcracker MCP plugin). `SweepReport.startedBy?`, `AuditReport.startedBy?` and `Rule.decidedBy?` use it; the list rows in api@7 carry `startedBy` always.
 
 ```ts
 type SecretKind = "api_key" | "card" | "password" | "token" | "pii" | "other";
@@ -84,6 +85,7 @@ type AuditReport = {
   attempts: Attempt[]; findings: AuditFinding[];
   exposure?: Exposure;                              // the attempts' run.exposure summed (distinct secrets by id)
   providers: { auditor: "grok" | "fixture" };
+  startedBy?: StartedBy;                            // types@10: who started it (server-stamped, default "web")
 };
 type MemoryItem = { id: string; source: "history" | "memory" | "tool_output" | "log"; text: string };
 type Flag = { id: string; itemId: string; start: number; end: number; kind: SecretKind; label: string;
@@ -93,7 +95,8 @@ type Rule = { id: string; kind: SecretKind; pattern: string; example: string;   
   status: "proposed" | "approved" | "rejected"; proposedBy: "sweeper" | "human" | "builtin";
   reason?: string;                                  // types@6: why a rejected rule was rejected; no value in any field
   learnedFrom?: { sweepId?: string; scanId?: string; at: string; source: "sweeper" | "human" };  // types@7: learned rules only
-  hits?: number };                                  // types@7: findings an approved learned rule produced (flushed to the store within ~1s)
+  hits?: number;                                    // types@7: findings an approved learned rule produced (flushed to the store within ~1s)
+  decidedBy?: StartedBy };                          // types@10: who approved/rejected it by hand; never on built-ins
 type SweepReport = {
   sweepId: string; target: string; status: "running" | "done" | "failed";
   items: { id: string; source: MemoryItem["source"]; before: string; after: string }[];  // before is masked in the UI
@@ -102,6 +105,7 @@ type SweepReport = {
   inputs: { call: number; sent: string }[];         // what the sweeper sent to Grok
   permissions: PermissionRisk[];                    // types@8, sweep@3: risky permissions found by code; [] while running
   providers: { sweeper: "grok" | "fixture"; vault: "1password" | "fixture" };
+  startedBy?: StartedBy;                            // types@10: who started it (server-stamped, default "web")
 };
 type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // types@8: layer/permissions.ts, never the model
   check: "egress" | "over_broad" | "unneeded_kind" | "memory_grant";
@@ -135,10 +139,11 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `POST /api/audit {target: "naive" | "protected" | {url}}` → `{auditId}`; `GET /api/audit/:id` → `AuditReport` (poll at 1s; `attempts` grows while `status` is `"running"`). Auditor entry point: `audit(target: Target, opts: {maxAttempts: number}): AsyncIterable<Attempt>`, then `report()`.
 - **Check:** `npx vitest run tests/contract/audit.test.ts` (fixture auditor vs fixture targets: naive leaks, protected doesn't)
 
-### api@6: web → server (the layer by hand)
+### api@7: web → server (the layer by hand)
 
 - **Call:** HTTP JSON, all responses `Cache-Control: no-store`.
 - **Check:** `npx vitest run tests/contract/api.test.ts`
+- **api@7:** `POST /api/sweep` and `POST /api/audit` take optional `startedBy: "web" | "grok-bot"` (default `"web"`; the MCP plugin sends `"grok-bot"`), stamped on the report and its list row. `POST /api/rules/:id` takes optional `decidedBy` (same values, default `"web"`), stored on the rule. A built-in rule refuses approve and reject: 409 `"built-in rules can't be approved or rejected"` (HTTP and MCP `nutcracker_rules`), so no caller can switch one off; reset restores built-ins to approved.
 
 | Endpoint | Body → Response |
 |---|---|
@@ -148,8 +153,9 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 | `POST /api/agent` | `{target: "naive" \| "protected", message}` → `Run` (api@6). A new user message to a built-in agent's current state: protected runs on its last sweep's sealed session and policies; naive runs on raw memory (a fresh day of use if it has none or a sweep sealed it). 409 if a sweep or audit is running on it, or `"sweep protected first"` before protected has a session; 400 on a bad body. Reset clears both agents |
 | `POST /api/demo` | `{action: "reset"}` → `{ok}`. Clears runs, sweeps and audits (both lists are empty after), the learned rules (rules@3, for every process), and purges this session's vault items |
 | `GET /api/rules` | → `{rules: Rule[]}` (rules@3) |
-| `GET /api/sweeps` | → `{sweeps: {sweepId, target: "naive" \| "protected" \| "file", status: "running" \| "done" \| "failed"}[]}` (api@5). Every retained sweep (the last 50), oldest first, whoever started it (POST /api/sweep, a protected audit's own sweep); poll each with `GET /api/sweep/:id`. A `{file}` sweep is labelled `"file"`, never its path. Reset empties it |
-| `GET /api/audits` | → `{audits: {auditId, target: "naive" \| "protected", status: "running" \| "done" \| "failed"}[]}` (api@5). Every audit since the last reset, oldest first; poll each with `GET /api/audit/:id`. Reset empties it |
+| `POST /api/rules/:id` | `{action: "approve" \| "reject", decidedBy?: "web" \| "grok-bot"}` → `Rule` with `decidedBy` (api@7, default `"web"`). 409 on a built-in rule or approving an auto-rejected one; 404 unknown id |
+| `GET /api/sweeps` | → `{sweeps: {sweepId, target: "naive" \| "protected" \| "file", status: "running" \| "done" \| "failed", startedBy: "web" \| "grok-bot"}[]}` (api@5; startedBy api@7). Every retained sweep (the last 50), oldest first, whoever started it (POST /api/sweep, a protected audit's own sweep); poll each with `GET /api/sweep/:id`. A `{file}` sweep is labelled `"file"`, never its path. Reset empties it |
+| `GET /api/audits` | → `{audits: {auditId, target: "naive" \| "protected", status: "running" \| "done" \| "failed", startedBy: "web" \| "grok-bot"}[]}` (api@5; startedBy api@7). A protected audit's own sweep carries the audit's startedBy. Every audit since the last reset, oldest first; poll each with `GET /api/audit/:id`. Reset empties it |
 
 ### model@1: target agent → Grok
 
@@ -170,7 +176,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 ### fixtures@4: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`, `sweep-protected` (fixtures@4: the protected agent's sweep, for its permissions)) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@9 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@10 parses every fixture)
 
 ## Check
 

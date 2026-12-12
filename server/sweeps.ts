@@ -56,7 +56,7 @@ export function createSweeps(layer: Layer, agents: Agents, opts: SweepsOpts = {}
       agent.planted = day.planted;
       agent.canaries = canaries; // api@6: POST /api/agent sends on this day
       agent.session = undefined;
-      const report = layer.newSweepReport(sweepId, req.target);
+      const report = { ...layer.newSweepReport(sweepId, req.target), startedBy: req.startedBy ?? "web" };
       keep(report);
       track((async () => {
         try {
@@ -73,7 +73,7 @@ export function createSweeps(layer: Layer, agents: Agents, opts: SweepsOpts = {}
     const path = allowedFile(req.target.file);
     if (busyFiles.has(path)) throw new LayerError(409, "a sweep is already running on that file");
     busyFiles.add(path);
-    const report = layer.newSweepReport(sweepId, `file:${path.slice(path.lastIndexOf(sep) + 1)}`);
+    const report = { ...layer.newSweepReport(sweepId, `file:${path.slice(path.lastIndexOf(sep) + 1)}`), startedBy: req.startedBy ?? "web" };
     keep(report);
     track((async () => {
       try {
@@ -102,6 +102,7 @@ export function createSweeps(layer: Layer, agents: Agents, opts: SweepsOpts = {}
       sweepId: r.sweepId,
       target: r.target === "naive" || r.target === "protected" ? r.target : "file",
       status: r.status,
+      startedBy: r.startedBy ?? "web", // api@7: a sweep the protected target's plant started is the caller's audit, so "web" unless stamped
     })),
     /** Lets a sweep started elsewhere (the protected target's plant) be polled too. */
     record: keep,

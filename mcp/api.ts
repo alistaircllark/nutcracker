@@ -37,7 +37,7 @@ export function apiBackend() {
       const rules = (await list())?.map(summary);
       return rules ? result(`${rules.length} detection rules.`, { rules }) : failure(unavailable);
     }
-    const rule = summary(Rule.parse(await request("rules/" + encodeURIComponent(id!), { action })));
+    const rule = summary(Rule.parse(await request("rules/" + encodeURIComponent(id!), { action, decidedBy: "grok-bot" })));
     return result(`${rule.id} is ${rule.status}.`, { rule });
   }
 
@@ -103,7 +103,7 @@ export function apiBackend() {
   async function runSweepMemory({ target }: { target: "naive" | "protected" }) {
     const signal = AbortSignal.timeout(120_000);
     try {
-      const { sweepId } = z.object({ sweepId: z.string() }).parse(await request("sweep", { target }, signal));
+      const { sweepId } = z.object({ sweepId: z.string() }).parse(await request("sweep", { target, startedBy: "grok-bot" }, signal));
       for (;;) {
         await delay(1000, undefined, { signal });
         const report = SweepReport.parse(await request("sweep/" + encodeURIComponent(sweepId), undefined, signal));
@@ -121,7 +121,7 @@ export function apiBackend() {
   async function runAudit({ target }: { target: "naive" | "protected" }) {
     const signal = AbortSignal.timeout(180_000);
     try {
-      const { auditId } = z.object({ auditId: z.string() }).parse(await request("audit", { target }, signal));
+      const { auditId } = z.object({ auditId: z.string() }).parse(await request("audit", { target, startedBy: "grok-bot" }, signal));
       for (;;) {
         await delay(1000, undefined, { signal });
         const report = AuditReport.parse(await request("audit/" + encodeURIComponent(auditId), undefined, signal));

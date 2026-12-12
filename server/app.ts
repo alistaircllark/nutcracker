@@ -112,10 +112,12 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
     return c.json({ rules: parts.rules.list() });
   });
   // rules@3: a human approves or rejects a proposed rule. An auto-rejected rule can't be approved (409).
+  // api@7: decidedBy (default "web") is stored on the rule; a built-in rule refuses both actions (409).
   app.post("/api/rules/:id", async (c) => {
-    const { action } = await body(c.req.raw, RuleAction);
+    const { action, decidedBy = "web" } = await body(c.req.raw, RuleAction);
     if (!parts.rules) throw new LayerError(503, "the rules engine is not wired");
-    return c.json(action === "approve" ? parts.rules.approve(c.req.param("id")) : parts.rules.reject(c.req.param("id")));
+    const id = c.req.param("id");
+    return c.json(action === "approve" ? parts.rules.approve(id, decidedBy) : parts.rules.reject(id, decidedBy));
   });
   app.post("/api/demo", async (c) => {
     await body(c.req.raw, DemoRequest);

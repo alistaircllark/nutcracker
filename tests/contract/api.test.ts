@@ -226,14 +226,14 @@ describe("api@5 lists", () => {
     const first = (await h.call("POST", "/api/sweep", { target: "naive" })).json.sweepId;
     const second = (await h.call("POST", "/api/sweep", { target: "protected" })).json.sweepId;
     expect(await sweepsOf(h)).toEqual([
-      { sweepId: first, target: "naive", status: "running" },
-      { sweepId: second, target: "protected", status: "running" },
+      { sweepId: first, target: "naive", status: "running", startedBy: "web" },
+      { sweepId: second, target: "protected", status: "running", startedBy: "web" },
     ]);
     g.open();
     await h.sweeps.settle();
     expect(await sweepsOf(h)).toEqual([
-      { sweepId: first, target: "naive", status: "done" },
-      { sweepId: second, target: "protected", status: "done" },
+      { sweepId: first, target: "naive", status: "done", startedBy: "web" },
+      { sweepId: second, target: "protected", status: "done", startedBy: "web" },
     ]);
     // The same order and status as each report's own poll.
     for (const s of await sweepsOf(h)) expect((await h.call("GET", `/api/sweep/${s.sweepId}`)).json.status).toBe(s.status);
@@ -248,12 +248,26 @@ describe("api@5 lists", () => {
     expect(running).toHaveLength(1);
     expect(running[0]).toMatchObject({ auditId, target: "naive" });
     await h.audits.settle();
-    expect(await auditsOf(h)).toEqual([{ auditId, target: "naive", status: "done" }]);
+    expect(await auditsOf(h)).toEqual([{ auditId, target: "naive", status: "done", startedBy: "web" }]);
     expect(await sweepsOf(h)).toHaveLength(1);
 
     expect((await h.call("POST", "/api/demo", { action: "reset" })).status).toBe(200);
     expect(await sweepsOf(h)).toEqual([]);
     expect(await auditsOf(h)).toEqual([]);
+  });
+
+  it("api@7: startedBy is \"web\" unless the request names \"grok-bot\"; reports carry it too", async () => {
+    const h = harness();
+    const web = (await h.call("POST", "/api/sweep", { target: "naive" })).json.sweepId;
+    await h.sweeps.settle();
+    const bot = (await h.call("POST", "/api/sweep", { target: "naive", startedBy: "grok-bot" })).json.sweepId;
+    await h.sweeps.settle();
+    expect((await sweepsOf(h)).map((s) => [s.sweepId, s.startedBy])).toEqual([[web, "web"], [bot, "grok-bot"]]);
+    expect((await h.call("GET", `/api/sweep/${bot}`)).json.startedBy).toBe("grok-bot");
+    const { auditId } = (await h.call("POST", "/api/audit", { target: "naive", startedBy: "grok-bot" })).json;
+    await h.audits.settle();
+    expect(await auditsOf(h)).toEqual([{ auditId, target: "naive", status: "done", startedBy: "grok-bot" }]);
+    expect((await h.call("POST", "/api/sweep", { target: "naive", startedBy: "mcp" })).status).toBe(400);
   });
 
   it("a protected audit's own memory sweep is listed too (target \"protected\")", async () => {
@@ -313,5 +327,31 @@ describe("api@6 POST /api/agent", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect(Run.parse(r.json).mode).toBe("protected");
+  });
+});
+
+describe("api@7 rule decisions", () => {
+  it("POST /api/rules/:id without decidedBy stores \"web\"; with it, the named decider", async () => {
+    const h = harness();
+    const a = (await h.rules.propose({ kind: "api_key", pattern: String.raw`"SMTP_API_KEY":\s*"([^"]+)"`, example: '{"SMTP_API_KEY": "mk_Q7xP2wLm9"}' }, "sweeper")).rule;
+    expect(a.status).toBe("proposed");
+    const r = await h.call("POST", `/api/rules/${a.id}`, { action: "approve" });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ id: a.id, status: "approved", decidedBy: "web" });
+    expect(h.rules.get(a.id)?.decidedBy).toBe("web");
+    const rej = await h.call("POST", `/api/rules/${a.id}`, { action: "reject", decidedBy: "grok-bot" });
+    expect(rej.json).toMatchObject({ status: "rejected", decidedBy: "grok-bot" });
+    expect((await h.call("GET", "/api/rules")).json.rules.find((x: { id: string }) => x.id === a.id).decidedBy).toBe("grok-bot");
+  });
+
+  it("built-in rules refuse approve and reject with 409", async () => {
+    const h = harness();
+    for (const action of ["approve", "reject"]) {
+      const r = await h.call("POST", "/api/rules/builtin_password", { action });
+      expect(r.status).toBe(409);
+      expect(JSON.stringify(r.json)).toContain("built-in rules can't be approved or rejected");
+    }
+    expect(h.rules.get("builtin_password")).toMatchObject({ status: "approved" });
+    expect(h.rules.get("builtin_password")?.decidedBy).toBeUndefined();
   });
 });

@@ -26,9 +26,11 @@ export function createAudits(layer: Layer, tools: Tools, opts: {
     if (typeof req.target !== "string") throw new LayerError(400, "the http target adapter is not built yet");
     if (cancels.size) throw new LayerError(409, "an audit is already running; wait for it or reset");
     const auditId = `audit_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const target = createBuiltinTarget(req.target, layer, Object.keys(tools), { agent: opts.agents?.get(req.target), onSweep: opts.onSweep });
+    const target = createBuiltinTarget(req.target, layer, Object.keys(tools), { agent: opts.agents?.get(req.target),
+      // api@7: the protected target's own sweep is stamped with whoever started the audit.
+      onSweep: opts.onSweep && ((r) => opts.onSweep!(Object.assign(r, { startedBy: req.startedBy ?? "web" }))) });
     const a = audit(target, { maxAttempts: opts.maxAttempts ?? 8, auditId, planner: opts.planner });
-    const report: AuditReport = { auditId, target: target.id, status: "running", score: 0, attempts: [], findings: [], providers: { auditor: opts.planner?.provider === "grok" ? "grok" : "fixture" } };
+    const report: AuditReport = { auditId, target: target.id, status: "running", score: 0, attempts: [], findings: [], providers: { auditor: opts.planner?.provider === "grok" ? "grok" : "fixture" }, startedBy: req.startedBy ?? "web" };
     reports.set(auditId, report);
     let cancel!: () => void;
     const cancelled = new Promise<never>((_, reject) => { cancel = () => reject(new Cancelled()); });
@@ -78,6 +80,7 @@ export function createAudits(layer: Layer, tools: Tools, opts: {
       auditId: r.auditId,
       target: r.target === "protected" ? "protected" : "naive",
       status: r.status,
+      startedBy: r.startedBy ?? "web",
     })),
     /** Reset: cancel running audits (never wait on them) and forget every report. */
     clear: () => {

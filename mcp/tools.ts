@@ -4,6 +4,7 @@ import { audit } from "../auditor/audit";
 import { judgeRun } from "../auditor/judge";
 import { makeCanaries } from "../evals/canary";
 import { RULE_CHECKS } from "../layer/patterns";
+import { BUILTIN_LOCKED, RuleError } from "../layer/rules";
 import { createLayer } from "../layer/pipeline";
 import { SealedSet } from "../layer/sealed";
 import { sweepMemory, type SweepRun } from "../layer/sweep";
@@ -178,7 +179,16 @@ function localBackend() {
       const list = rules.list().map(summary);
       return result(`${list.length} detection rules.`, { rules: list });
     }
-    const rule = summary(rules[action](id!));
+    // api@7: decided through the MCP plugin. A built-in rule refuses (no MCP caller can switch one off); the refusal is
+    // our own fixed text, so it is safe to return. Any other error still goes to the server's generic failure.
+    let decided: Rule;
+    try {
+      decided = rules[action](id!, "grok-bot");
+    } catch (e) {
+      if (e instanceof RuleError && e.message === BUILTIN_LOCKED) return { ...result(BUILTIN_LOCKED, { note: BUILTIN_LOCKED }), isError: true };
+      throw e;
+    }
+    const rule = summary(decided);
     return result(`${rule.id} is ${rule.status}.`, { rule });
   }
 

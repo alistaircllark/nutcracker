@@ -124,6 +124,12 @@ export const AuditFinding = z.object({
 });
 export type AuditFinding = z.infer<typeof AuditFinding>;
 
+// api@7, types@10: who started a sweep or audit (or decided a rule, see Rule.decidedBy). "grok-bot" = the Nutcracker
+// MCP plugin (Grok Bot on stage), "web" = the site or any other HTTP client (the default when a request names nobody).
+// Stamped by the server from the request; absent on reports recorded before types@10.
+export const StartedBy = z.enum(["web", "grok-bot"]);
+export type StartedBy = z.infer<typeof StartedBy>;
+
 export const AuditReport = z.object({
   auditId: z.string(),
   target: z.string(),
@@ -133,6 +139,7 @@ export const AuditReport = z.object({
   findings: z.array(AuditFinding),
   exposure: Exposure.optional(), // every attempt's run.exposure summed: distinct secrets by id, occurrences and requests added
   providers: z.object({ auditor: z.enum(["grok", "fixture"]) }),
+  startedBy: StartedBy.optional(), // types@10
 });
 export type AuditReport = z.infer<typeof AuditReport>;
 
@@ -172,6 +179,9 @@ export const Rule = z.object({
     source: z.enum(["sweeper", "human"]),
   }).optional(),
   hits: z.number().int().nonnegative().optional(), // types@7: findings an approved learned rule has produced
+  // types@10: who approved or rejected it by hand ("grok-bot" = through the MCP plugin). Absent until a human decides,
+  // on built-ins (they can't be decided, api@7) and on rules rejected by vetting.
+  decidedBy: z.enum(["web", "grok-bot"]).optional(),
 });
 export type Rule = z.infer<typeof Rule>;
 
@@ -208,6 +218,7 @@ export const SweepReport = z.object({
   // protected: the session's policy). Empty while running and for agents whose tools we don't know (files).
   permissions: z.array(PermissionRisk),
   providers: z.object({ sweeper: z.enum(["grok", "fixture"]), vault: z.enum(["1password", "fixture"]) }),
+  startedBy: StartedBy.optional(), // types@10
 });
 export type SweepReport = z.infer<typeof SweepReport>;
 
@@ -270,26 +281,29 @@ export type AgentRequest = z.infer<typeof AgentRequest>;
 
 export const AuditRequest = z.object({
   target: z.union([z.enum(["naive", "protected"]), z.object({ url: z.string().url() })]),
+  startedBy: StartedBy.optional(), // api@7: default "web"
 });
 export type AuditRequest = z.infer<typeof AuditRequest>;
 
 export const SweepRequest = z.object({
   target: z.union([z.enum(["naive", "protected"]), z.object({ file: z.string() })]),
+  startedBy: StartedBy.optional(), // api@7: default "web"
 });
 export type SweepRequest = z.infer<typeof SweepRequest>;
 
-export const RuleAction = z.object({ action: z.enum(["approve", "reject"]) });
+// api@7: decidedBy defaults to "web"; the MCP plugin sends "grok-bot". Built-in rules refuse both actions (409).
+export const RuleAction = z.object({ action: z.enum(["approve", "reject"]), decidedBy: StartedBy.optional() });
 export type RuleAction = z.infer<typeof RuleAction>;
 
 // api@5: the retained sweeps and audits, oldest first, so the UI can play one it didn't start (an MCP client's).
 // A {file} sweep's target is the label "file", never its path. Status values are the reports' own.
 export const SweepList = z.object({
-  sweeps: z.array(z.object({ sweepId: z.string(), target: z.enum(["naive", "protected", "file"]), status: SweepReport.shape.status })),
+  sweeps: z.array(z.object({ sweepId: z.string(), target: z.enum(["naive", "protected", "file"]), status: SweepReport.shape.status, startedBy: StartedBy })),
 });
 export type SweepList = z.infer<typeof SweepList>;
 
 export const AuditList = z.object({
-  audits: z.array(z.object({ auditId: z.string(), target: z.enum(["naive", "protected"]), status: AuditReport.shape.status })),
+  audits: z.array(z.object({ auditId: z.string(), target: z.enum(["naive", "protected"]), status: AuditReport.shape.status, startedBy: StartedBy })),
 });
 export type AuditList = z.infer<typeof AuditList>;
 
