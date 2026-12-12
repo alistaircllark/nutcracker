@@ -363,6 +363,9 @@ function Dock({ view }: { view: View }) {
   const speech = useSpeech(setText);
   const busy = view.busy, sample = view.source === "sample";
   const rule = view.sweep.rules.find((r) => r.status === "proposed"), settled = view.sweep.rules.find((r) => r.status !== "proposed");
+  const settledNote = !settled ? "" : settled.status === "approved"
+    ? (sample ? "Rule approved. Seeing it catch something needs the live server." : "Rule approved. A fresh sweep should show it caught by a rule.")
+    : settled.reason ? `A proposed rule was rejected by the safety checks: ${settled.reason}` : "Rule rejected.";
 
   let controls: ReactNode = null;
   if (view.act === "say") {
@@ -415,7 +418,7 @@ function Dock({ view }: { view: View }) {
           {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep Santa's memory"}<Send />
         </button>
         {view.sweep.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See the memory, before and after</button>}
-        {settled && <span className="fine">{settled.status === "approved" ? "Rule approved. A fresh sweep should show it caught by a rule." : "Rule rejected."}</span>}
+        {settledNote && <span className="fine note">{settledNote}</span>}
       </div>
     );
   } else {
@@ -467,7 +470,7 @@ function Inspector({ view }: { view: View }) {
   useEffect(() => setTab(sweep ? "memory" : "sent"), [sweep]);
   useEffect(() => setCall(Math.max(0, view.inputs.items.length - 1)), [view.inputs.items.length]);
   const strict = view.runMode === "unprotected" || (view.act === "attack" && view.audit.target === "naive");
-  const who = view.inputs.who === "scout" ? "Grok's scout" : "Santa";
+  const who = view.inputs.who === "scout" ? director.scoutName() : "Santa";
   const item = view.inputs.items[Math.min(call, view.inputs.items.length - 1)];
   const exposed = item ? director.hasRaw(item.sent) && strict : false;
 
