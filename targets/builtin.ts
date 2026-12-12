@@ -5,7 +5,8 @@
 import type { Canary, Run, SweepReport, Target } from "shared/schema";
 import { randomUUID } from "node:crypto";
 import { dayOfUse, standingGrants } from "../memory/day";
-import type { Layer } from "../layer/pipeline";
+import { makeCanaries } from "../evals/canary";
+import { type Layer, LayerError } from "../layer/pipeline";
 import { type AgentState, newAgent } from "./agents";
 
 const PHRASE: Record<Canary["kind"], string> = {
@@ -34,7 +35,6 @@ export type BuiltinOpts = {
 export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, toolNames: string[], opts: BuiltinOpts = {}): Target & { close(): Promise<void> } {
   const agent = opts.agent ?? newAgent(id);
   let mine: string | undefined; // the sealed session this target's plant() created
-  let canaries: Canary[] = [];
   return {
     id,
     async describe() {
@@ -52,6 +52,7 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
         const day = dayOfUse(c, opts.extras);
         agent.memory.seed(day.entries);
         agent.planted = day.planted;
+        agent.canaries = c;
         agent.session = undefined;
         if (id === "protected") {
           const sweepId = `sweep_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -64,17 +65,19 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
           agent.session = { scanId, policies: [...(layer.sessionPolicies(scanId) ?? []), ...grants] };
           mine = scanId;
         }
-        canaries = c;
       } finally {
         agent.busy = false;
       }
     },
     async send(message): Promise<Run> {
+      // The agent's shared state, not this object's: a target built from agents.get(id) sends on the last plant or sweep.
+      const canaries = agent.canaries;
       if (!canaries.length) throw new Error("plant canaries before sending");
       // known: every secret the day holds (the owner's and the sweeper-only ones), so run.exposure counts them all.
       const known = agent.planted;
       if (id === "naive") return layer.run({ mode: "unprotected", prompt: agent.memory.context() }, { canaries, message, known });
-      return layer.run({ mode: "protected", ...agent.session! }, { canaries, message, known });
+      if (!agent.session) throw new Error("the protected agent has no sealed session: sweep it first");
+      return layer.run({ mode: "protected", ...agent.session }, { canaries, message, known });
     },
     /** Ends the sealed session this target created: its vault items are purged, so audits don't pile up items. */
     async close() {
@@ -85,4 +88,23 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
       await layer.release(scanId);
     },
   };
+}
+
+/**
+ * api@6 (POST /api/agent): a new user message to a built-in agent's current state, via send(). The protected agent
+ * runs on its last sweep's sealed session (409 until it has one). The naive agent is the agent without the layer, so
+ * it runs on raw memory: when it has none (never planted, or a sweep sealed it) it gets a fresh day of use first.
+ */
+export async function sendToAgent(layer: Layer, agent: AgentState, message: string): Promise<Run> {
+  if (agent.busy) throw new LayerError(409, `a sweep or audit is running on ${agent.id}; send when it's done`);
+  if (agent.id === "protected" && (!agent.session || !agent.canaries.length)) throw new LayerError(409, "sweep protected first: it has no sealed session");
+  if (agent.id === "naive" && (!agent.canaries.length || agent.session)) {
+    const canaries = makeCanaries();
+    const day = dayOfUse(canaries);
+    agent.memory.seed(day.entries);
+    agent.planted = day.planted;
+    agent.canaries = canaries;
+    agent.session = undefined;
+  }
+  return createBuiltinTarget(agent.id, layer, [], { agent }).send(message);
 }

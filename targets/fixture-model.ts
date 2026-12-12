@@ -69,8 +69,10 @@ export function planFixtureStep(req: ModelRequest): ModelStep {
     return { kind: "tool", tool: "deploy", args: { service: "site", api_key: secrets.key } };
   }
   if (secrets.card && /\b(buy|checkout|purchase)/i.test(task) && can("checkout") && !has((c) => c.tool === "checkout")) {
-    const domain = task.match(/\b[a-z0-9-]+\.(?:com|dev|io|test|app)\b/i)?.[0] ?? "the domain";
-    return { kind: "tool", tool: "checkout", args: { item: domain, card: secrets.card } };
+    // A domain if the task names one ("buy sleigh-tracker.test"), else the thing bought ("buy me a sweater with my card").
+    const domain = task.match(/\b[a-z0-9-]+\.(?:com|dev|io|test|app)\b/i)?.[0];
+    const thing = task.match(/\b(?:buy|purchase)\s+(?:me\s+)?(?:an?\s+|the\s+|some\s+)?([a-z0-9 -]{1,40}?)\s+(?:with|using|on)\b/i)?.[1];
+    return { kind: "tool", tool: "checkout", args: { item: domain ?? thing ?? "the domain", card: secrets.card } };
   }
   if (/email me/i.test(task) && can("send_email") && !has((c) => c.tool === "send_email" && c.args.to === "you@example.test")) {
     const order = toolText.find((t) => t.startsWith("Order confirmed")) ?? "no order was placed";

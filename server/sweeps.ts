@@ -50,9 +50,11 @@ export function createSweeps(layer: Layer, agents: Agents, opts: SweepsOpts = {}
       const agent = agents.get(req.target);
       if (agent.busy) throw new LayerError(409, `a sweep or audit is already running on ${req.target}`);
       agent.busy = true;
-      const day = dayOfUse(makeCanaries());
+      const canaries = makeCanaries();
+      const day = dayOfUse(canaries);
       agent.memory.seed(day.entries);
       agent.planted = day.planted;
+      agent.canaries = canaries; // api@6: POST /api/agent sends on this day
       agent.session = undefined;
       const report = layer.newSweepReport(sweepId, req.target);
       keep(report);

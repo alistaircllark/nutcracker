@@ -1,12 +1,13 @@
-// api@5 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
+// api@6 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { type AuditList, AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
+import { AgentRequest, type AuditList, AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
 import type { Audits } from "./audits";
 import type { Sweeps } from "./sweeps";
 import type { Agents } from "../targets/agents";
+import { sendToAgent } from "../targets/builtin";
 import { type RulesEngine, RuleError } from "../layer/rules";
 import { log } from "./log";
 
@@ -72,6 +73,12 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
 
   app.post("/api/scan", async (c) => c.json(await layer.scan((await body(c.req.raw, ScanRequest)).prompt)));
   app.post("/api/run", async (c) => c.json(await layer.run(await body(c.req.raw, RunRequest))));
+  // api@6: a new message to a built-in agent's current state (its last sweep's sealed session, or naive raw memory).
+  app.post("/api/agent", async (c) => {
+    const { target, message } = await body(c.req.raw, AgentRequest);
+    if (!parts.agents) throw new LayerError(503, "the built-in agents are not wired");
+    return c.json(await sendToAgent(layer, parts.agents.get(target), message));
+  });
   app.get("/api/runs/:id", (c) => {
     const run = layer.getRun(c.req.param("id"));
     return run ? c.json(run) : c.json({ error: "unknown run" }, 404);

@@ -1,4 +1,4 @@
-// api@5: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
+// api@6 (api@5 plus POST /api/agent): each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
 // the sweeper over what they missed. GET /api/sweeps and GET /api/audits list the retained reports, oldest first,
 // so the UI can play one it didn't start (an MCP client's); same guards as every route; reset empties both.
 import { cpSync, mkdtempSync } from "node:fs";
@@ -297,5 +297,21 @@ describe("api@5 lists", () => {
     expect(values.length).toBeGreaterThan(0);
     for (const v of values) expect(scanned).not.toContain(v);
     for (const leak of [dir, "claude", "conversations", "/", "\\"]) expect(scanned).not.toContain(leak);
+  });
+});
+
+// api@6: the full cases (ref vs plaintext card, reset, busy) are in tests/agent.test.ts; this is the shape.
+describe("api@6 POST /api/agent", () => {
+  it("{target, message} → Run after a sweep; 409 before; 400 on a bad body; no-store", async () => {
+    const h = harness();
+    const before = await h.call("POST", "/api/agent", { target: "protected", message: "Buy me a sweater with my card." });
+    expect(before.status).toBe(409);
+    expect((await h.call("POST", "/api/agent", { target: "protected" })).status).toBe(400);
+    await h.call("POST", "/api/sweep", { target: "protected" });
+    await h.sweeps.settle();
+    const r = await h.call("POST", "/api/agent", { target: "protected", message: "Buy me a sweater with my card." });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(Run.parse(r.json).mode).toBe("protected");
   });
 });

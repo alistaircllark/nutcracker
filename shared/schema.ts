@@ -264,6 +264,10 @@ export const RunRequest = z.discriminatedUnion("mode", [
 ]);
 export type RunRequest = z.infer<typeof RunRequest>;
 
+// api@6: POST /api/agent, a new user message to a built-in agent's current (swept) state → Run.
+export const AgentRequest = z.object({ target: z.enum(["naive", "protected"]), message: z.string().min(1) });
+export type AgentRequest = z.infer<typeof AgentRequest>;
+
 export const AuditRequest = z.object({
   target: z.union([z.enum(["naive", "protected"]), z.object({ url: z.string().url() })]),
 });

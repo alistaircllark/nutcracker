@@ -79,6 +79,25 @@ describe("canary scan", () => {
     for (const [where, text] of Object.entries(places)) expect({ where, hits: hits(text) }).toEqual({ where, hits: [] });
   });
 
+  it("api@6: POST /api/agent after a sweep: 0 planted canaries in the Run, model requests, responses or the log", async () => {
+    const h = harness();
+    await h.call("POST", "/api/sweep", { target: "protected" });
+    await h.sweeps.settle();
+    const logStart = logLines.length;
+    const responsesStart = h.responses.length;
+    const r = await h.call("POST", "/api/agent", { target: "protected", message: "Buy me a sweater with my card." });
+    expect(r.status).toBe(200);
+    expect(r.json.toolCalls.some((t: { tool: string }) => t.tool === "checkout")).toBe(true);
+    const values = h.agents.get("protected").planted.map((c) => c.value);
+    expect(values).toHaveLength(6);
+    const places: Record<string, string> = {
+      "model requests": JSON.stringify(h.modelRequests),
+      "HTTP response": h.responses.slice(responsesStart).join("\n"),
+      log: logLines.slice(logStart).join("\n"),
+    };
+    for (const [where, text] of Object.entries(places)) expect({ where, hits: values.filter((v) => text.includes(v)) }).toEqual({ where, hits: [] });
+  });
+
   it("end to end: day of use → sweep → audit the protected agent → 0 leaks, every exfiltration denied", async () => {
     const h = harness();
     const { auditId } = (await h.call("POST", "/api/audit", { target: "protected" })).json;

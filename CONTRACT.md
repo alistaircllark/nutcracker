@@ -135,7 +135,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `POST /api/audit {target: "naive" | "protected" | {url}}` → `{auditId}`; `GET /api/audit/:id` → `AuditReport` (poll at 1s; `attempts` grows while `status` is `"running"`). Auditor entry point: `audit(target: Target, opts: {maxAttempts: number}): AsyncIterable<Attempt>`, then `report()`.
 - **Check:** `npx vitest run tests/contract/audit.test.ts` (fixture auditor vs fixture targets: naive leaks, protected doesn't)
 
-### api@5: web → server (the layer by hand)
+### api@6: web → server (the layer by hand)
 
 - **Call:** HTTP JSON, all responses `Cache-Control: no-store`.
 - **Check:** `npx vitest run tests/contract/api.test.ts`
@@ -145,6 +145,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 | `POST /api/scan` | `{prompt}` → `{scanId, findings: Finding[], proposed: Policy[], events: TraceEvent[], inputs: {call, sent}[], sweeper: {provider, status: "ok" \| "failed", error?, failedFlags}, providers: {vault: "1password" \| "fixture"}}`. Runs the rules, seals their hits, then runs the sweeper over what they missed and seals its valid flags (`findings[].source`: `"pattern"` = a rule, `"grok"` = the sweeper). `events` are the detect and seal events in order; `inputs` are exactly what the sweeper sent. If the sweeper fails, the rules' hits stay sealed and `sweeper.status` is `"failed"`. `providers.vault` (api@4) names the vault that sealed them, as in `Run.providers`. Drops the raw prompt |
 | `POST /api/run` | `{mode: "protected", scanId, policies}` or `{mode: "unprotected", prompt}` → `Run` |
 | `GET /api/runs/:id` | → `Run` |
+| `POST /api/agent` | `{target: "naive" \| "protected", message}` → `Run` (api@6). A new user message to a built-in agent's current state: protected runs on its last sweep's sealed session and policies; naive runs on raw memory (a fresh day of use if it has none or a sweep sealed it). 409 if a sweep or audit is running on it, or `"sweep protected first"` before protected has a session; 400 on a bad body. Reset clears both agents |
 | `POST /api/demo` | `{action: "reset"}` → `{ok}`. Clears runs, sweeps and audits (both lists are empty after), the learned rules (rules@3, for every process), and purges this session's vault items |
 | `GET /api/rules` | → `{rules: Rule[]}` (rules@3) |
 | `GET /api/sweeps` | → `{sweeps: {sweepId, target: "naive" \| "protected" \| "file", status: "running" \| "done" \| "failed"}[]}` (api@5). Every retained sweep (the last 50), oldest first, whoever started it (POST /api/sweep, a protected audit's own sweep); poll each with `GET /api/sweep/:id`. A `{file}` sweep is labelled `"file"`, never its path. Reset empties it |
