@@ -266,9 +266,14 @@ export function createLayer(deps: LayerDeps) {
   }
 
   /** Defense in depth: nothing that goes to the model may contain a sealed value. Masks to the ref if it does. */
+  // Messages are append-only within a run, so each one is checked once, when it's first about to be sent; a
+  // message whose content changes after that is checked again.
+  const guarded = new WeakMap<ModelMessage, string>();
   function guardOutbound(s: ScanState, messages: ModelMessage[], events: Ev[]) {
     for (const m of messages) {
+      if (guarded.get(m) === m.content) continue;
       const { text, matches } = s.sealed.replace(m.content, (x) => x.ref);
+      guarded.set(m, text);
       if (matches.length) {
         m.content = text;
         for (const x of matches) events.push({ kind: "scrub", ref: x.ref, summary: "Pre-send guard masked a sealed value bound for the model" });

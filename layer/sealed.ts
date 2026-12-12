@@ -9,36 +9,61 @@ const mac = (s: string) => createHmac("sha256", KEY).update(s).digest("base64");
 
 export type Match = { ref: Ref; start: number; end: number };
 
+// A rolling hash (random odd base, mod 2^32) finds candidate windows in one pass per secret length; only a
+// candidate pays for an HMAC. Before, every position paid an HMAC per length (~720ms per 10 KB with 6 secrets).
+// The rolling hash is a prefilter, never the decision: a collision costs one HMAC and is then discarded.
+const BASE = (randomBytes(4).readUInt32LE(0) | 1) >>> 0;
+
+function powBase(n: number): number {
+  let r = 1;
+  for (let i = 0; i < n; i++) r = Math.imul(r, BASE) >>> 0;
+  return r;
+}
+
+function roll(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, BASE) + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+type Bucket = { len: number; top: number; macs: Map<string, Ref>; rolls: Set<number> };
+
 export class SealedSet {
-  private byLength = new Map<number, Map<string, Ref>>();
+  private byLength = new Map<number, Bucket>();
 
   add(ref: Ref, value: string): void {
     if (!value) return;
-    let bucket = this.byLength.get(value.length);
-    if (!bucket) this.byLength.set(value.length, (bucket = new Map()));
-    bucket.set(mac(value), ref);
+    let b = this.byLength.get(value.length);
+    if (!b) this.byLength.set(value.length, (b = { len: value.length, top: powBase(value.length - 1), macs: new Map(), rolls: new Set() }));
+    b.macs.set(mac(value), ref);
+    b.rolls.add(roll(value));
   }
 
   get size(): number {
     let n = 0;
-    for (const b of this.byLength.values()) n += b.size;
+    for (const b of this.byLength.values()) n += b.macs.size;
     return n;
   }
 
   /** Non-overlapping matches, leftmost first, longest secret first at a position. */
   find(text: string): Match[] {
-    const lengths = [...this.byLength.keys()].sort((a, b) => b - a);
-    const out: Match[] = [];
-    let i = 0;
-    while (i < text.length) {
-      let hit: Match | undefined;
-      for (const len of lengths) {
-        if (i + len > text.length) continue;
-        const ref = this.byLength.get(len)!.get(mac(text.slice(i, i + len)));
-        if (ref) { hit = { ref, start: i, end: i + len }; break; }
+    const hits: Match[] = [];
+    for (const b of this.byLength.values()) {
+      const L = b.len;
+      if (L > text.length) continue;
+      let h = roll(text.slice(0, L));
+      for (let i = 0; ; i++) {
+        if (b.rolls.has(h)) {
+          const ref = b.macs.get(mac(text.slice(i, i + L)));
+          if (ref) hits.push({ ref, start: i, end: i + L });
+        }
+        if (i + L >= text.length) break;
+        h = (Math.imul((h - Math.imul(text.charCodeAt(i), b.top)) >>> 0, BASE) + text.charCodeAt(i + L)) >>> 0;
       }
-      if (hit) { out.push(hit); i = hit.end; } else i++;
     }
+    hits.sort((a, b) => a.start - b.start || b.end - a.end);
+    const out: Match[] = [];
+    for (const m of hits) if (!out.length || m.start >= out[out.length - 1].end) out.push(m);
     return out;
   }
 
