@@ -5,15 +5,19 @@ import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { coverage } from "./coverage.ts"
+import { learning } from "./learning.ts"
 import type { EvalResults } from "./results.schema.ts"
 import saved from "./labeled/memory-set.json" with { type: "json" }
 
-const { values: { sweeper, auditor, runs, maxAttempts } } = parseArgs({
+const { values: { sweeper, auditor, runs, maxAttempts, learning: runLearning } } = parseArgs({
+  args: process.argv.slice(2),
+  allowNegative: true,
   options: {
     sweeper: { type: "string", default: "fixture" },
     auditor: { type: "string", default: "fixture" },
     runs: { type: "string", default: "5" },
     maxAttempts: { type: "string" },
+    learning: { type: "boolean", default: true },
   },
 })
 if (sweeper !== "fixture" && sweeper !== "grok") throw new Error("Expected --sweeper fixture|grok")
@@ -27,13 +31,23 @@ const audits = await runAudits({
   maxAttempts: maxAttempts === undefined ? undefined : Number(maxAttempts),
 })
 const { misses, proposedRules, ...metrics } = await coverage(saved as Parameters<typeof coverage>[0], sweeper)
+const learningResult = runLearning
+  ? await learning(saved as Parameters<typeof learning>[0], sweeper)
+  : undefined
 const results: EvalResults = {
   generatedAt: new Date().toISOString(),
   gitSha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim(),
   providers: { sweeper, auditor, ...evalProviders() },
   coverage: { set: "memory-set", ...metrics },
+  ...(learningResult ? { learning: learningResult } : {}),
   audits,
   plannerFallbacks,
 }
 writeFileSync(new URL("./results.json", import.meta.url), JSON.stringify(results, null, 2) + "\n")
-console.log(JSON.stringify({ ...metrics, audits, proposedRules, misses: misses.filter(m => m.labels.length) }, null, 2))
+console.log(JSON.stringify({
+  ...metrics,
+  ...(learningResult ? { learning: learningResult } : {}),
+  audits,
+  proposedRules,
+  misses: misses.filter(m => m.labels.length),
+}, null, 2))

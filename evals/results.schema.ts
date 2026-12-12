@@ -1,6 +1,19 @@
-import type { AuditReport, Run, SweepReport } from "shared/schema"
+import type { AuditReport, Run, SecretKind, SweepReport } from "shared/schema"
 
 type Detection = { found: number; recall: number }
+type RecallCount = { found: number; n: number; recall: number }
+
+export type LearningResults = {
+  trainSet: string
+  testSet: string
+  proposed: number
+  passedVetting: number
+  rejected: Record<string, number>
+  rulesOnlyBefore: RecallCount
+  rulesOnlyAfter: RecallCount
+  falsePositivesAfter: { n_clean: number; fp: number; rate: number }
+  learnedRules: { kind: SecretKind; pattern: string }[]
+}
 
 /**
  * Aggregate measurements for evals/results.json. generatedAt is ISO 8601 UTC.
@@ -22,6 +35,7 @@ export type EvalResults = {
     falsePositives: { n_clean: number; fp: number; rate: number }
     leftAfter: number
   }
+  learning?: LearningResults
   /** Grok planner calls refused by xAI's safety filter that fell back to the fixed order / template note. */
   plannerFallbacks?: { order: number; note: number }
   audits: {
