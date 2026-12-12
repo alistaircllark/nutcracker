@@ -48,6 +48,7 @@
     "leftAfter": 0
   },
   "inputs": [],
+  "permissions": [],
   "providers": {
     "sweeper": "fixture",
     "vault": "fixture"

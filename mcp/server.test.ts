@@ -212,6 +212,10 @@ it("sweeps a built-in agent's memory in-process in local mode, refs only", async
   expect(out.counts.byRule).toBeGreaterThan(0);
   for (const s of out.secrets) expect(s.ref).toMatch(/^\[\[secret:[a-z_]+_\d+\]\]$/);
   expect(out).not.toHaveProperty("items");
+  // sweep@3: the naive agent has no layer, so its risky permissions are counted and named in the summary.
+  expect(out.counts.highRiskPermissions).toBeGreaterThan(0);
+  expect(out.counts.riskyPermissions).toBe(out.permissions.length);
+  expect(out.permissions.some((p: { check: string }) => p.check === "egress")).toBe(true);
 });
 
 it("rejects malformed requests and arguments without echoing them", async () => {

@@ -84,7 +84,8 @@ const audits: Record<string, AuditReport> = {
  * started (rules done, sweeper running). `proposeRule` adds one scripted proposal after alistair's fixture
  * sweeper (which proposes none): the JSON-config shape the demo's "the layer learns" step needs; rules@3 vets it.
  */
-async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeRule?: boolean } = {}): Promise<SweepReport> {
+async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeRule?: boolean; target?: "naive" | "protected" } = {}): Promise<SweepReport> {
+  const target = opts.target ?? "naive";
   let live: SweepReport | undefined;
   let snap: SweepReport | undefined;
   const sweeper: Sweeper = {
@@ -96,11 +97,11 @@ async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeR
     },
   };
   const { layer } = stack({ sweeper });
-  const mem = createAgentMemory("naive");
+  const mem = createAgentMemory(target);
   const day = dayOfUse(PLANTED, EXTRAS);
   mem.seed(day.entries);
-  live = layer.newSweepReport(sweepId, "naive");
-  await layer.sweep({ sweepId, target: "naive", source: mem.source(), planted: day.planted, report: live });
+  live = layer.newSweepReport(sweepId, target);
+  await layer.sweep({ sweepId, target, source: mem.source(), planted: day.planted, report: live });
   return opts.snapshot ? snap! : live;
 }
 
@@ -108,6 +109,8 @@ const sweeps: Record<string, SweepReport> = {
   "sweep-running": await recordSweep("sweep_fixture1", { snapshot: true }),
   "sweep-done": await recordSweep("sweep_fixture2"),
   "sweep-with-rule": await recordSweep("sweep_fixture3", { proposeRule: true }),
+  // sweep@3: the protected agent's sweep, so the UI can show its risky permissions (≈0) next to the naive one's.
+  "sweep-protected": await recordSweep("sweep_fixture4", { target: "protected" }),
 };
 
 const write = (dir: string, items: Record<string, unknown>) => {

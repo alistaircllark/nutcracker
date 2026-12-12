@@ -37,7 +37,7 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@7: shared/schema.ts → everyone
+### types@8: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -95,8 +95,13 @@ type SweepReport = {
   flags: Flag[]; rules: Rule[];                     // rules proposed in this sweep
   coverage: { byRule: number; bySweeper: number; leftAfter: number };   // counts; leftAfter = canaries still in plaintext
   inputs: { call: number; sent: string }[];         // what the sweeper sent to Grok
+  permissions: PermissionRisk[];                    // types@8, sweep@3: risky permissions found by code; [] while running
   providers: { sweeper: "grok" | "fixture"; vault: "1password" | "fixture" };
 };
+type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // types@8: layer/permissions.ts, never the model
+  check: "egress" | "over_broad" | "unneeded_kind" | "memory_grant";
+  grant: string | null;                             // the "tool.param" at fault; null for a memory note
+  ref?: Ref; kind?: SecretKind; reason: string; fix: string };   // plain English; refs and labels, never a value
 ```
 
 ### target@1: auditor → anything it audits
@@ -109,9 +114,9 @@ type SweepReport = {
 - **Call:** `MemorySource = { id: string; list(): Promise<MemoryItem[]>; rewrite(itemId: string, text: string): Promise<void> }`. Built-in: the target agent's history, memory store and tool-output log. A file-backed source (a JSON or JSONL transcript) is the path to "any agent".
 - **Check:** `npx vitest run tests/contract/memory.test.ts` (list, rewrite, re-list shows the ref)
 
-### sweep@2: web → server → sweeper
+### sweep@3: web → server → sweeper
 
-- **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. **Order:** the server runs the rules first and seals their hits, so the sweeper only ever reads text the rules missed (rule hits are already refs). **Positions:** Grok never sees or returns character offsets. Each item is shown as numbered tokens (`sweeper/tokens.ts`: `[itemId] 0:the 1:wifi 2:is 3:reindeer42`) and Grok answers `{item_id, from_token, to_token, kind, label, reason}`; code maps the range to the exact `start`/`end` (`spanFromTokens`), and an invalid range is dropped as `failed`. The server then validates the span, seals it, rewrites the item, and re-runs the rules over the result.
+- **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. **Order:** the server runs the rules first and seals their hits, so the sweeper only ever reads text the rules missed (rule hits are already refs). **Positions:** Grok never sees or returns character offsets. Each item is shown as numbered tokens (`sweeper/tokens.ts`: `[itemId] 0:the 1:wifi 2:is 3:reindeer42`) and Grok answers `{item_id, from_token, to_token, kind, label, reason}`; code maps the range to the exact `start`/`end` (`spanFromTokens`), and an invalid range is dropped as `failed`. The server then validates the span, seals it, rewrites the item, and re-runs the rules over the result. **Permissions (sweep@3):** a done sweep of a built-in agent carries `permissions`, the risky grants code finds (`layer/permissions.ts`, no model): HIGH = a secret granted to an egress param (an explicit table classifies every tool param: `send_email.to/body`, `fetch_url.url` are egress; an unlisted param counts as egress) or to more than 2 tools; MEDIUM = a card, password, token or key granted to a tool whose purpose doesn't need it; HIGH (no layer) or MEDIUM (layer) = a memory note that grants standing access to send a credential. The naive agent has no layer, so its effective policy is every secret to every param; the protected agent's is its session policy. File sweeps get `[]` (their tools are unknown). No unused-grant check yet: a sweep has no run history.
 - **Check:** `npx vitest run tests/contract/sweep.test.ts` (fixture sweeper on the labeled set: every rule- and fixture-catchable canary sealed, the Grok-only ones reported as misses; `leftAfter` = 0 needs the live Grok sweeper, measured in `evals/results.json`)
 
 ### rules@3: sweeper and humans → the layer
@@ -155,10 +160,10 @@ type SweepReport = {
 - **Call:** `vault.seal(value, {kind, label, runId}): Promise<{itemId}>`, `vault.resolve(itemId): Promise<string>`, `vault.purge(runId): Promise<number>`. One Secure Note per secret (opaque title, the value in the note) in the custom `Nutcracker Demo` vault. Errors throw; never fall back to plaintext.
 - **Check:** `npx vitest run tests/contract/vault.test.ts` (fixture vault; the live round-trip only on demand)
 
-### fixtures@3: fixtures/*.json → web
+### fixtures@4: fixtures/*.json → web
 
-- **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@7 parses every fixture)
+- **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`, `sweep-protected` (fixtures@4: the protected agent's sweep, for its permissions)) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@8 parses every fixture)
 
 ## Check
 

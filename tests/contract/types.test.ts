@@ -9,7 +9,7 @@ const ROOT = join(import.meta.dirname, "../../fixtures");
 const KINDS: { dir: string; schema: z.ZodType; scenes: string[] }[] = [
   { dir: "runs", schema: Run, scenes: ["unprotected-leak", "protected-denied", "protected-ok", "vault-unavailable"] },
   { dir: "scans", schema: ScanResponse, scenes: ["scan-voice"] },
-  { dir: "sweeps", schema: SweepReport, scenes: ["sweep-running", "sweep-done", "sweep-with-rule"] },
+  { dir: "sweeps", schema: SweepReport, scenes: ["sweep-running", "sweep-done", "sweep-with-rule", "sweep-protected"] },
   { dir: "audits", schema: AuditReport, scenes: ["naive-done", "swept-done"] },
 ];
 const jsonIn = (dir: string) => (existsSync(join(ROOT, dir)) ? readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".json")) : []);

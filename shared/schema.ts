@@ -1,4 +1,4 @@
-// types@7 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// types@8 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
 // same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
 import { z } from "zod";
 
@@ -163,6 +163,22 @@ export const Rule = z.object({
 });
 export type Rule = z.infer<typeof Rule>;
 
+/**
+ * types@8, sweep@3: a risky permission, found by code (layer/permissions.ts), never by the model. `grant` is the
+ * "tool.param" at fault, or null when the risk isn't one grant (e.g. a memory note). Refs and labels only, no value.
+ */
+export const PermissionRisk = z.object({
+  id: z.string(),
+  severity: z.enum(["high", "medium", "low"]),
+  check: z.enum(["egress", "over_broad", "unneeded_kind", "memory_grant"]),
+  grant: ToolParam.nullable(),
+  ref: Ref.optional(),
+  kind: SecretKind.optional(),
+  reason: z.string(), // plain English
+  fix: z.string(), // plain English
+});
+export type PermissionRisk = z.infer<typeof PermissionRisk>;
+
 export const SweepReport = z.object({
   sweepId: z.string(),
   target: z.string(),
@@ -176,6 +192,9 @@ export const SweepReport = z.object({
     leftAfter: z.number().int().nonnegative(), // canaries still in plaintext
   }),
   inputs: z.array(z.object({ call: z.number().int().positive(), sent: z.string() })), // what the sweeper sent to Grok
+  // sweep@3: the agent's risky permissions after the sweep (naive: no layer, so every secret reaches every param;
+  // protected: the session's policy). Empty while running and for agents whose tools we don't know (files).
+  permissions: z.array(PermissionRisk),
   providers: z.object({ sweeper: z.enum(["grok", "fixture"]), vault: z.enum(["1password", "fixture"]) }),
 });
 export type SweepReport = z.infer<typeof SweepReport>;

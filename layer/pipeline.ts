@@ -10,6 +10,7 @@ import { log } from "../server/log";
 import { SealedSet } from "./sealed";
 import { type ExposureMatcher, matcherFor, measureExposure, sealedMatcher } from "./exposure";
 import { type Vault, WriteBudgetError } from "./vault/types";
+import { auditPermissions, unenforcedPolicy } from "./permissions";
 import type { RulesEngine } from "./rules";
 import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
 
@@ -491,7 +492,18 @@ export function createLayer(deps: LayerDeps) {
   /** Runs sweep@2's code side over a memory source (layer/sweep.ts) with this layer's vault, rules and sweeper. */
   async function sweep(run: SweepRun) {
     const sweeper = deps.sweeper ?? { provider: "fixture" as const, run: (await import("../sweeper/sweep")).sweep };
-    return sweepMemory({ vault: deps.vault, vaultProvider: deps.providers.vault, detect: deps.detect, rules: deps.rules, sweeper, adopt }, run);
+    const out = await sweepMemory({ vault: deps.vault, vaultProvider: deps.providers.vault, detect: deps.detect, rules: deps.rules, sweeper, adopt }, run);
+    // sweep@3: risky permissions, by code. Only the built-in agents' tools and policies are known here.
+    if (out.report.status === "done" && out.scanId && (run.target === "naive" || run.target === "protected")) {
+      const tools = toolSpecs();
+      const enforced = run.target === "protected";
+      const sealed = out.report.flags.filter((f) => f.status === "sealed" && f.ref).map((f) => ({ ref: f.ref!, kind: f.kind, label: f.label }));
+      out.report.permissions = auditPermissions({
+        policies: enforced ? sessionPolicies(out.scanId) ?? [] : unenforcedPolicy(sealed, tools),
+        tools, enforced, memory: out.report.items.map((i) => ({ id: i.id, source: i.source, text: i.after })),
+      });
+    }
+    return out;
   }
 
   /** A fresh "running" report, so a caller can poll it while the sweep runs. */

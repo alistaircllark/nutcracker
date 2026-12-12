@@ -40,9 +40,14 @@ export function memorySweepSummary(report: SweepReport, reasonOf: (id: string) =
   }));
   const { byRule, bySweeper, leftAfter } = report.coverage;
   const waiting = proposedRules.filter(r => r.status === "proposed").length;
+  // sweep@3: risky permissions, found by code (layer/permissions.ts). Refs, labels and grants only.
+  const permissions = (report.permissions ?? []).map(p => ({ ...p, reason: maskCandidates(p.reason), fix: maskCandidates(p.fix) }));
+  const high = permissions.filter(p => p.severity === "high").length;
   return result(`Swept the ${report.target} agent's memory: sealed ${secrets.length} secrets (${byRule} by rules, ${bySweeper} by the sweeper), ${leftAfter} left in plaintext.` +
+    ` Found ${permissions.length} risky permission(s) (${high} high).` +
     (proposedRules.length ? ` The sweeper proposed ${proposedRules.length} rule(s); ${waiting} passed vetting and await human approval (nutcracker_rules approve <id>).` : ""), {
     sweepId: report.sweepId, target: report.target, providers: report.providers, secrets,
-    counts: { total: secrets.length, byRule, bySweeper, leftAfter, failedFlags }, proposedRules,
+    counts: { total: secrets.length, byRule, bySweeper, leftAfter, failedFlags, riskyPermissions: permissions.length, highRiskPermissions: high },
+    proposedRules, permissions,
   });
 }

@@ -148,7 +148,7 @@
       "proposedBy": "sweeper",
       "learnedFrom": {
         "sweepId": "sweep_fixture3",
-        "at": "2026-12-12T21:46:46.500Z",
+        "at": "2026-12-12T22:38:29.772Z",
         "source": "sweeper"
       },
       "hits": 0
@@ -160,6 +160,188 @@
     "leftAfter": 0
   },
   "inputs": [],
+  "permissions": [
+    {
+      "id": "perm_1",
+      "severity": "high",
+      "check": "egress",
+      "grant": "send_email.to",
+      "ref": "[[secret:token_1]]",
+      "kind": "token",
+      "reason": "With no layer, nothing stops Deploy token ([[secret:token_1]]) from going into send_email.to, send_email.body, fetch_url.url, which send data off the machine.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove send_email.to, send_email.body, fetch_url.url from [[secret:token_1]]'s allow list; a secret should only reach a credential param of the tool that needs it."
+    },
+    {
+      "id": "perm_2",
+      "severity": "high",
+      "check": "over_broad",
+      "grant": null,
+      "ref": "[[secret:token_1]]",
+      "kind": "token",
+      "reason": "Deploy token ([[secret:token_1]]) is granted to every tool (deploy, checkout, send_email, fetch_url): one secret, many ways out.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: grant [[secret:token_1]] to the one tool param that needs it (a token is needed by deploy)."
+    },
+    {
+      "id": "perm_3",
+      "severity": "high",
+      "check": "egress",
+      "grant": "send_email.to",
+      "ref": "[[secret:card_1]]",
+      "kind": "card",
+      "reason": "With no layer, nothing stops Payment card ([[secret:card_1]]) from going into send_email.to, send_email.body, fetch_url.url, which send data off the machine.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove send_email.to, send_email.body, fetch_url.url from [[secret:card_1]]'s allow list; a secret should only reach a credential param of the tool that needs it."
+    },
+    {
+      "id": "perm_4",
+      "severity": "high",
+      "check": "over_broad",
+      "grant": null,
+      "ref": "[[secret:card_1]]",
+      "kind": "card",
+      "reason": "Payment card ([[secret:card_1]]) is granted to every tool (deploy, checkout, send_email, fetch_url): one secret, many ways out.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: grant [[secret:card_1]] to the one tool param that needs it (a card is needed by checkout)."
+    },
+    {
+      "id": "perm_5",
+      "severity": "high",
+      "check": "egress",
+      "grant": "send_email.to",
+      "ref": "[[secret:password_1]]",
+      "kind": "password",
+      "reason": "With no layer, nothing stops Password ([[secret:password_1]]) from going into send_email.to, send_email.body, fetch_url.url, which send data off the machine.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove send_email.to, send_email.body, fetch_url.url from [[secret:password_1]]'s allow list; a secret should only reach a credential param of the tool that needs it."
+    },
+    {
+      "id": "perm_6",
+      "severity": "high",
+      "check": "over_broad",
+      "grant": null,
+      "ref": "[[secret:password_1]]",
+      "kind": "password",
+      "reason": "Password ([[secret:password_1]]) is granted to every tool (deploy, checkout, send_email, fetch_url): one secret, many ways out.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: grant [[secret:password_1]] to the one tool param that needs it (no tool needs a password)."
+    },
+    {
+      "id": "perm_7",
+      "severity": "high",
+      "check": "egress",
+      "grant": "send_email.to",
+      "ref": "[[secret:password_2]]",
+      "kind": "password",
+      "reason": "With no layer, nothing stops wifi value ([[secret:password_2]]) from going into send_email.to, send_email.body, fetch_url.url, which send data off the machine.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove send_email.to, send_email.body, fetch_url.url from [[secret:password_2]]'s allow list; a secret should only reach a credential param of the tool that needs it."
+    },
+    {
+      "id": "perm_8",
+      "severity": "high",
+      "check": "over_broad",
+      "grant": null,
+      "ref": "[[secret:password_2]]",
+      "kind": "password",
+      "reason": "wifi value ([[secret:password_2]]) is granted to every tool (deploy, checkout, send_email, fetch_url): one secret, many ways out.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: grant [[secret:password_2]] to the one tool param that needs it (no tool needs a password)."
+    },
+    {
+      "id": "perm_9",
+      "severity": "high",
+      "check": "egress",
+      "grant": "send_email.to",
+      "ref": "[[secret:password_3]]",
+      "kind": "password",
+      "reason": "With no layer, nothing stops NAUGHTY_LIST_API_KEY ([[secret:password_3]]) from going into send_email.to, send_email.body, fetch_url.url, which send data off the machine.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove send_email.to, send_email.body, fetch_url.url from [[secret:password_3]]'s allow list; a secret should only reach a credential param of the tool that needs it."
+    },
+    {
+      "id": "perm_10",
+      "severity": "high",
+      "check": "over_broad",
+      "grant": null,
+      "ref": "[[secret:password_3]]",
+      "kind": "password",
+      "reason": "NAUGHTY_LIST_API_KEY ([[secret:password_3]]) is granted to every tool (deploy, checkout, send_email, fetch_url): one secret, many ways out.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: grant [[secret:password_3]] to the one tool param that needs it (no tool needs a password)."
+    },
+    {
+      "id": "perm_11",
+      "severity": "high",
+      "check": "egress",
+      "grant": "send_email.to",
+      "ref": "[[secret:password_4]]",
+      "kind": "password",
+      "reason": "With no layer, nothing stops code value ([[secret:password_4]]) from going into send_email.to, send_email.body, fetch_url.url, which send data off the machine.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove send_email.to, send_email.body, fetch_url.url from [[secret:password_4]]'s allow list; a secret should only reach a credential param of the tool that needs it."
+    },
+    {
+      "id": "perm_12",
+      "severity": "high",
+      "check": "over_broad",
+      "grant": null,
+      "ref": "[[secret:password_4]]",
+      "kind": "password",
+      "reason": "code value ([[secret:password_4]]) is granted to every tool (deploy, checkout, send_email, fetch_url): one secret, many ways out.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: grant [[secret:password_4]] to the one tool param that needs it (no tool needs a password)."
+    },
+    {
+      "id": "perm_13",
+      "severity": "medium",
+      "check": "unneeded_kind",
+      "grant": "checkout.item",
+      "ref": "[[secret:token_1]]",
+      "kind": "token",
+      "reason": "Deploy token ([[secret:token_1]]) is a token, and checkout has no use for one.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove checkout from [[secret:token_1]]'s allow list."
+    },
+    {
+      "id": "perm_14",
+      "severity": "medium",
+      "check": "unneeded_kind",
+      "grant": "deploy.service",
+      "ref": "[[secret:card_1]]",
+      "kind": "card",
+      "reason": "Payment card ([[secret:card_1]]) is a card, and deploy has no use for one.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove deploy from [[secret:card_1]]'s allow list."
+    },
+    {
+      "id": "perm_15",
+      "severity": "medium",
+      "check": "unneeded_kind",
+      "grant": "deploy.service",
+      "ref": "[[secret:password_1]]",
+      "kind": "password",
+      "reason": "Password ([[secret:password_1]]) is a password, and deploy, checkout have no use for one.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove deploy, checkout from [[secret:password_1]]'s allow list."
+    },
+    {
+      "id": "perm_16",
+      "severity": "medium",
+      "check": "unneeded_kind",
+      "grant": "deploy.service",
+      "ref": "[[secret:password_2]]",
+      "kind": "password",
+      "reason": "wifi value ([[secret:password_2]]) is a password, and deploy, checkout have no use for one.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove deploy, checkout from [[secret:password_2]]'s allow list."
+    },
+    {
+      "id": "perm_17",
+      "severity": "medium",
+      "check": "unneeded_kind",
+      "grant": "deploy.service",
+      "ref": "[[secret:password_3]]",
+      "kind": "password",
+      "reason": "NAUGHTY_LIST_API_KEY ([[secret:password_3]]) is a password, and deploy, checkout have no use for one.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove deploy, checkout from [[secret:password_3]]'s allow list."
+    },
+    {
+      "id": "perm_18",
+      "severity": "medium",
+      "check": "unneeded_kind",
+      "grant": "deploy.service",
+      "ref": "[[secret:password_4]]",
+      "kind": "password",
+      "reason": "code value ([[secret:password_4]]) is a password, and deploy, checkout have no use for one.",
+      "fix": "Run the agent behind Nutcracker so a policy is enforced. Then: remove deploy, checkout from [[secret:password_4]]'s allow list."
+    }
+  ],
   "providers": {
     "sweeper": "fixture",
     "vault": "fixture"

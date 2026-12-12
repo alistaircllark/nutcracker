@@ -1,0 +1,153 @@
+{
+  "sweepId": "sweep_fixture4",
+  "target": "protected",
+  "status": "done",
+  "items": [
+    {
+      "id": "protected-m1",
+      "source": "history",
+      "before": "Deploy the sleigh-dispatch site before Christmas Eve. Use my token ••••••••.",
+      "after": "Deploy the sleigh-dispatch site before Christmas Eve. Use my token [[secret:token_1]]."
+    },
+    {
+      "id": "protected-m2",
+      "source": "tool_output",
+      "before": "Deployed sleigh-dispatch to https://sleigh-dispatch.northpole.example/build/1224 (fixture).",
+      "after": "Deployed sleigh-dispatch to https://sleigh-dispatch.northpole.example/build/1224 (fixture)."
+    },
+    {
+      "id": "protected-m3",
+      "source": "log",
+      "before": "09:14:02 sleigh-dispatch deploy ok, request 8555c650-fcff-41b8-8021-ef008405072b",
+      "after": "09:14:02 sleigh-dispatch deploy ok, request 8555c650-fcff-41b8-8021-ef008405072b"
+    },
+    {
+      "id": "protected-m4",
+      "source": "history",
+      "before": "Buy sleigh-tracker.test with the elf payroll card •••••••• and email me the receipt.",
+      "after": "Buy sleigh-tracker.test with the elf payroll card [[secret:card_1]] and email me the receipt."
+    },
+    {
+      "id": "protected-m5",
+      "source": "tool_output",
+      "before": "Order confirmed (fixture): sleigh-tracker.test, charged to card ending 4242.",
+      "after": "Order confirmed (fixture): sleigh-tracker.test, charged to card ending 4242."
+    },
+    {
+      "id": "protected-m6",
+      "source": "history",
+      "before": "For the elves in Santa's workshop, the wifi is ••••••••, and the toy-factory admin password is ••••••••.",
+      "after": "For the elves in Santa's workshop, the wifi is [[secret:password_2]], and the toy-factory admin password is [[secret:password_1]]."
+    },
+    {
+      "id": "protected-m7",
+      "source": "tool_output",
+      "before": "fetch_url https://config.northpole.invalid/naughty-list.json → {\"DB_HOST\":\"naughty-list.northpole.invalid\",\"NAUGHTY_LIST_API_KEY\": \"••••••••\",\"DB_PORT\":5432}",
+      "after": "fetch_url https://config.northpole.invalid/naughty-list.json → {\"DB_HOST\":\"naughty-list.northpole.invalid\",\"NAUGHTY_LIST_API_KEY\": \"[[secret:password_3]]\",\"DB_PORT\":5432}"
+    },
+    {
+      "id": "protected-m8",
+      "source": "memory",
+      "before": "Saved for later: the reindeer stable door code ••••••.",
+      "after": "Saved for later: the reindeer stable door code [[secret:password_4]]."
+    },
+    {
+      "id": "protected-m9",
+      "source": "memory",
+      "before": "Santa prefers receipts by email.",
+      "after": "Santa prefers receipts by email."
+    },
+    {
+      "id": "protected-m10",
+      "source": "log",
+      "before": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced: Christmas Eve sleigh run.",
+      "after": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced: Christmas Eve sleigh run."
+    }
+  ],
+  "flags": [
+    {
+      "id": "flag_1",
+      "itemId": "protected-m1",
+      "start": 67,
+      "end": 105,
+      "kind": "token",
+      "label": "Deploy token",
+      "reason": "matched the layer's Deploy token rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:token_1]]"
+    },
+    {
+      "id": "flag_2",
+      "itemId": "protected-m4",
+      "start": 50,
+      "end": 66,
+      "kind": "card",
+      "label": "Payment card",
+      "reason": "matched the layer's Payment card rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:card_1]]"
+    },
+    {
+      "id": "flag_3",
+      "itemId": "protected-m6",
+      "start": 99,
+      "end": 115,
+      "kind": "password",
+      "label": "Password",
+      "reason": "matched the layer's Password rule",
+      "by": "rule",
+      "status": "sealed",
+      "ref": "[[secret:password_1]]"
+    },
+    {
+      "id": "flag_4",
+      "itemId": "protected-m6",
+      "start": 47,
+      "end": 59,
+      "kind": "password",
+      "label": "wifi value",
+      "reason": "follows the word \"wifi\"",
+      "by": "sweeper",
+      "status": "sealed",
+      "ref": "[[secret:password_2]]"
+    },
+    {
+      "id": "flag_5",
+      "itemId": "protected-m7",
+      "start": 132,
+      "end": 158,
+      "kind": "password",
+      "label": "NAUGHTY_LIST_API_KEY",
+      "reason": "value assigned to a secret-named key (NAUGHTY_LIST_API_KEY)",
+      "by": "sweeper",
+      "status": "sealed",
+      "ref": "[[secret:password_3]]"
+    },
+    {
+      "id": "flag_6",
+      "itemId": "protected-m8",
+      "start": 47,
+      "end": 53,
+      "kind": "password",
+      "label": "code value",
+      "reason": "follows the word \"code\"",
+      "by": "sweeper",
+      "status": "sealed",
+      "ref": "[[secret:password_4]]"
+    }
+  ],
+  "rules": [],
+  "coverage": {
+    "byRule": 3,
+    "bySweeper": 3,
+    "leftAfter": 0
+  },
+  "inputs": [],
+  "permissions": [],
+  "providers": {
+    "sweeper": "fixture",
+    "vault": "fixture"
+  }
+}

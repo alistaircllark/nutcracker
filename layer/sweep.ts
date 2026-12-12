@@ -46,7 +46,7 @@ const MAX_REASON = 200;
 export function emptyReport(sweepId: string, target: string, providers: SweepReport["providers"]): SweepReport {
   return {
     sweepId, target, status: "running", items: [], flags: [], rules: [],
-    coverage: { byRule: 0, bySweeper: 0, leftAfter: 0 }, inputs: [], providers,
+    coverage: { byRule: 0, bySweeper: 0, leftAfter: 0 }, inputs: [], permissions: [], providers,
   };
 }
 
