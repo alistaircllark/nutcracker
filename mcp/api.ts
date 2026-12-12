@@ -45,7 +45,8 @@ export function apiBackend() {
     const before = await list();
     const prompt = items.map(i => i.text).join("\n");
     const scan = ScanResponse.parse(await request("scan", { prompt }));
-    if (scan.sweeper.status !== "ok" || scan.sweeper.failedFlags) return failure("Incomplete scan. Check the API sweeper.");
+    // api@8: "skipped" is complete (nothing left after the rules could be a secret); only "failed" is not.
+    if (scan.sweeper.status === "failed" || scan.sweeper.failedFlags) return failure("Incomplete scan. Check the API sweeper.");
     const after = before && await list();
     const existing = new Set(before?.map(r => r.id));
     const sealed = new SealedSet();

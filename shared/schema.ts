@@ -259,8 +259,11 @@ export const ScanResponse = z.object({
   inputs: z.array(z.object({ call: z.number().int().positive(), sent: z.string() })),
   sweeper: z.object({
     provider: z.enum(["grok", "fixture"]),
-    status: z.enum(["ok", "failed"]), // failed: the rules' hits are still sealed; the sweeper's are missing
+    // failed: the rules' hits are still sealed; the sweeper's are missing. types@11: skipped = not called, because
+    // nothing left after the rules could be a secret (no token the sweeper would mask, no cue word); `reason` says so.
+    status: z.enum(["ok", "failed", "skipped"]),
     error: z.string().optional(), // what failed, never a value
+    reason: z.string().optional(), // types@11: why the sweeper was skipped, never a value
     failedFlags: z.number().int().nonnegative(), // sweeper flags rejected by validation (nothing sealed for them)
   }),
   // api@4: which vault sealed the findings, named as in Run.providers and SweepReport.providers ("fixture" = the

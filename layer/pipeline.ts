@@ -14,6 +14,8 @@ import { auditPermissions, unenforcedPolicy } from "./permissions";
 import { isOpRef, opRefProblem } from "./vault/opref";
 import type { RulesEngine } from "./rules";
 import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
+import { CUE, maskedTokenSet } from "../sweeper/mask";
+import { tokenize } from "../sweeper/tokens";
 
 /**
  * Internal options used by targets (target@1), not part of api@1.
@@ -114,7 +116,10 @@ export function createLayer(deps: LayerDeps) {
   async function scan(prompt: string): Promise<ScanResponse> {
     const scanId = id("scan");
     const startedIn = epoch;
+    const t0 = performance.now();
     const ruleFindings = nonOverlapping(await deps.detect(prompt), prompt.length).map((f) => ({ ...f, source: "pattern" as const }));
+    const rulesMs = performance.now() - t0;
+    let sealMs = 0, sweeperMs = 0;
     const events: Ev[] = [{
       kind: "detect",
       summary: ruleFindings.length ? `Rules found ${ruleFindings.length} secret(s): ${ruleFindings.map((f) => f.label).join(", ")}` : "Rules found no secrets",
@@ -124,22 +129,38 @@ export function createLayer(deps: LayerDeps) {
     const refs = new Map<Ref, Sealed>();
     const sealed = new SealedSet();
     const withRefs: { f: Finding; ref: Ref }[] = [];
-    const sealOne = async (f: Finding) => {
+    // Refs are numbered in finding order before any write, so concurrent seals give the same refs as sequential ones.
+    const plan = (fs: Finding[]) => fs.map((f) => {
       const n = (counters.get(f.kind) ?? 0) + 1;
       counters.set(f.kind, n);
-      const ref: Ref = `[[secret:${f.kind}_${n}]]`;
-      const value = prompt.slice(f.start, f.end);
-      const { itemId } = await deps.vault.seal(value, { kind: f.kind, label: f.label, runId: scanId });
-      refs.set(ref, { itemId, kind: f.kind, label: f.label });
-      sealed.add(ref, value);
-      withRefs.push({ f, ref });
-      events.push({ kind: "seal", ref, summary: `Sealed ${f.label} in 1Password (write confirmed, caught by ${f.source === "grok" ? "the sweeper" : "a rule"})` });
-    };
+      return { f, ref: `[[secret:${f.kind}_${n}]]` as Ref };
+    });
     const failSeal = async (err: unknown): Promise<never> => {
       log("scan.seal_failed", { scanId, sealed: refs.size });
       if (refs.size) await purgeScan(scanId);
       if (err instanceof WriteBudgetError) throw new LayerError(503, `${err.message}. Nothing was sealed, and the prompt was not forwarded`);
       throw new LayerError(503, "1Password vault unavailable: nothing was sealed, and the prompt was not forwarded");
+    };
+    /**
+     * Seals every planned finding at once. It waits for all of them to settle (never just the first failure), so
+     * an item still being written is never left behind by the purge; refs and events are recorded in finding order.
+     */
+    const sealAll = async (planned: { f: Finding; ref: Ref }[]) => {
+      const t = performance.now();
+      // .then: a vault that throws synchronously still lands in allSettled, not past failSeal.
+      const results = await Promise.allSettled(planned.map(({ f }) => Promise.resolve().then(() =>
+        deps.vault.seal(prompt.slice(f.start, f.end), { kind: f.kind, label: f.label, runId: scanId }))));
+      sealMs += performance.now() - t;
+      planned.forEach(({ f, ref }, i) => {
+        const r = results[i];
+        if (r.status !== "fulfilled") return;
+        refs.set(ref, { itemId: r.value.itemId, kind: f.kind, label: f.label });
+        sealed.add(ref, prompt.slice(f.start, f.end));
+        withRefs.push({ f, ref });
+        events.push({ kind: "seal", ref, summary: `Sealed ${f.label} in 1Password (write confirmed, caught by ${f.source === "grok" ? "the sweeper" : "a rule"})` });
+      });
+      const failed = results.find((r) => r.status === "rejected");
+      if (failed) await failSeal(failed.reason);
     };
     // A reset while this scan was sealing (or sweeping) means its items are purged and the scan refused.
     const checkEpoch = async () => {
@@ -147,15 +168,10 @@ export function createLayer(deps: LayerDeps) {
       if (refs.size) await purgeScan(scanId);
       throw new LayerError(409, "the demo was reset while this scan was sealing; scan again");
     };
-    try {
-      for (const f of ruleFindings) await sealOne(f);
-    } catch (err) {
-      await failSeal(err);
-    }
-    await checkEpoch();
+    const rulePlan = plan(ruleFindings);
 
     // The prompt with the rules' hits replaced, and a map from its offsets back to the original prompt's.
-    const replaced = [...withRefs].sort((a, b) => a.f.start - b.f.start);
+    const replaced = [...rulePlan].sort((a, b) => a.f.start - b.f.start);
     let afterRules = prompt;
     for (const { f, ref } of [...replaced].reverse()) afterRules = afterRules.slice(0, f.start) + ref + afterRules.slice(f.end);
     const toOriginal = (p: number) => {
@@ -167,25 +183,45 @@ export function createLayer(deps: LayerDeps) {
       return p - shift;
     };
 
-    // The sweeper reads only what the rules missed. Its flags are positions, never values.
+    // The sweeper reads only what the rules missed. Its flags are positions, never values. It's skipped when nothing
+    // left could be a secret: no token the sweeper would mask (sweeper/mask.ts) and no cue word ("ok", "thanks").
+    let left = prompt;
+    for (const f of ruleFindings) left = left.slice(0, f.start) + " ".repeat(f.end - f.start) + left.slice(f.end);
+    const leftTokens = tokenize(left);
+    const skip = maskedTokenSet(leftTokens).size === 0 && !leftTokens.some((t) => CUE.test(t.text));
     const sweeper = deps.sweeper ?? { provider: "fixture" as const, run: (await import("../sweeper/sweep")).sweep };
     const inputs: ScanResponse["inputs"] = [];
     const status: ScanResponse["sweeper"] = { provider: sweeper.provider, status: "ok", failedFlags: 0 };
     const accepted: { start: number; end: number; kind: SecretKind; label: string }[] = [];
-    try {
-      const item = { id: "prompt", source: "history" as const, text: afterRules };
-      for await (const y of sweeper.run([item], { provider: sweeper.provider, onInput: (i) => inputs.push(i) })) {
-        if (!("flag" in y)) continue; // rule proposals come from memory sweeps, not from a one-off prompt
-        const fl = y.flag;
-        if (fl.itemId !== item.id || flagProblem(afterRules, fl, accepted)) { status.failedFlags++; continue; }
-        accepted.push({ start: fl.start, end: fl.end, kind: fl.kind, label: fl.label });
+    // The sweeper runs while the rules' hits are being sealed: it needs only the text with refs in place, not the
+    // vault's answers. It never throws; if a rule seal fails, the scan fails and the sweeper's flags are dropped.
+    const swept = (async () => {
+      if (skip) {
+        status.status = "skipped";
+        status.reason = "nothing left after the rules could be a secret (no masked token, no cue word)";
+        return;
       }
-    } catch (err) {
-      // The rules' hits stay sealed; the panel shows the sweeper failed instead of a silent "0 more found".
-      status.status = "failed";
-      status.error = `sweeper failed (${(err as Error)?.name ?? "error"}): only the rules ran`;
-      log("scan.sweeper_failed", { scanId, provider: sweeper.provider });
-    }
+      const t = performance.now();
+      try {
+        const item = { id: "prompt", source: "history" as const, text: afterRules };
+        for await (const y of sweeper.run([item], { provider: sweeper.provider, onInput: (i) => inputs.push(i) })) {
+          if (!("flag" in y)) continue; // rule proposals come from memory sweeps, not from a one-off prompt
+          const fl = y.flag;
+          if (fl.itemId !== item.id || flagProblem(afterRules, fl, accepted)) { status.failedFlags++; continue; }
+          accepted.push({ start: fl.start, end: fl.end, kind: fl.kind, label: fl.label });
+        }
+      } catch (err) {
+        // The rules' hits stay sealed; the panel shows the sweeper failed instead of a silent "0 more found".
+        status.status = "failed";
+        status.error = `sweeper failed (${(err as Error)?.name ?? "error"}): only the rules ran`;
+        log("scan.sweeper_failed", { scanId, provider: sweeper.provider });
+      }
+      sweeperMs = performance.now() - t;
+    })();
+    await sealAll(rulePlan);
+    await checkEpoch();
+    await swept;
+
     const sweptFindings: Finding[] = accepted.map((a) => {
       const start = toOriginal(a.start), end = toOriginal(a.end);
       const value = prompt.slice(start, end);
@@ -196,13 +232,10 @@ export function createLayer(deps: LayerDeps) {
     events.push({
       kind: "detect",
       summary: status.status === "failed" ? "The sweeper failed: only the rules' catches are sealed"
+        : status.status === "skipped" ? "The sweeper was skipped: nothing left after the rules looks like a secret"
         : `The sweeper found ${sweptFindings.length} more secret(s) the rules missed${status.failedFlags ? ` (${status.failedFlags} flag(s) rejected: invalid span)` : ""}`,
     });
-    try {
-      for (const f of sweptFindings) await sealOne(f);
-    } catch (err) {
-      await failSeal(err);
-    }
+    await sealAll(plan(sweptFindings));
     await checkEpoch();
 
     const findings = [...ruleFindings, ...sweptFindings].sort((a, b) => a.start - b.start).map((f, i) => ({ ...f, id: `f${i + 1}` }));
@@ -215,7 +248,11 @@ export function createLayer(deps: LayerDeps) {
       allow: toolSpecs().flatMap((t) => t.params.filter((p) => p.accepts?.includes(f.kind)).map((p) => `${t.name}.${p.name}`)),
     }));
     scans.set(scanId, { scanId, findings, refs, sealed, redacted, proposed, events });
-    log("scan", { scanId, byRule: ruleFindings.length, bySweeper: sweptFindings.length, sweeper: status.status });
+    const ms = (n: number) => Math.round(n);
+    log("scan", {
+      scanId, byRule: ruleFindings.length, bySweeper: sweptFindings.length, sweeper: status.status,
+      rulesMs: ms(rulesMs), sealMs: ms(sealMs), sweeperMs: ms(sweeperMs), totalMs: ms(performance.now() - t0),
+    });
     while (scans.size > maxScans) {
       const [oldest, st] = scans.entries().next().value!;
       scans.delete(oldest);

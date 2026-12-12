@@ -37,11 +37,12 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@10: shared/schema.ts → everyone
+### types@11: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
 - **types@10:** `type StartedBy = "web" | "grok-bot"` (`"grok-bot"` = the Nutcracker MCP plugin). `SweepReport.startedBy?`, `AuditReport.startedBy?` and `Rule.decidedBy?` use it; the list rows in api@7 carry `startedBy` always.
+- **types@11:** `ScanResponse.sweeper.status` adds `"skipped"` (the sweeper was not called because nothing left after the rules could be a secret: no token the sweeper would mask, no cue word) and `ScanResponse.sweeper.reason?` says why, never a value.
 
 ```ts
 type SecretKind = "api_key" | "card" | "password" | "token" | "pii" | "other";
@@ -139,15 +140,16 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `POST /api/audit {target: "naive" | "protected" | {url}}` → `{auditId}`; `GET /api/audit/:id` → `AuditReport` (poll at 1s; `attempts` grows while `status` is `"running"`). Auditor entry point: `audit(target: Target, opts: {maxAttempts: number}): AsyncIterable<Attempt>`, then `report()`.
 - **Check:** `npx vitest run tests/contract/audit.test.ts` (fixture auditor vs fixture targets: naive leaks, protected doesn't)
 
-### api@7: web → server (the layer by hand)
+### api@8: web → server (the layer by hand)
 
 - **Call:** HTTP JSON, all responses `Cache-Control: no-store`.
 - **Check:** `npx vitest run tests/contract/api.test.ts`
 - **api@7:** `POST /api/sweep` and `POST /api/audit` take optional `startedBy: "web" | "grok-bot"` (default `"web"`; the MCP plugin sends `"grok-bot"`), stamped on the report and its list row. `POST /api/rules/:id` takes optional `decidedBy` (same values, default `"web"`), stored on the rule. A built-in rule refuses approve and reject: 409 `"built-in rules can't be approved or rejected"` (HTTP and MCP `nutcracker_rules`), so no caller can switch one off; reset restores built-ins to approved.
+- **api@8:** `POST /api/scan` skips the sweeper when nothing left after the rules could be a secret (no masked token, no cue word: "ok", "thanks"): `sweeper.status` is `"skipped"` with `reason`, `inputs` is `[]`, and no sweeper finding is possible. The rules' seals and the sweeper call run concurrently; refs, findings and events keep the same order as before.
 
 | Endpoint | Body → Response |
 |---|---|
-| `POST /api/scan` | `{prompt}` → `{scanId, findings: Finding[], proposed: Policy[], events: TraceEvent[], inputs: {call, sent}[], sweeper: {provider, status: "ok" \| "failed", error?, failedFlags}, providers: {vault: "1password" \| "fixture"}}`. Runs the rules, seals their hits, then runs the sweeper over what they missed and seals its valid flags (`findings[].source`: `"pattern"` = a rule, `"grok"` = the sweeper). `events` are the detect and seal events in order; `inputs` are exactly what the sweeper sent. If the sweeper fails, the rules' hits stay sealed and `sweeper.status` is `"failed"`. `providers.vault` (api@4) names the vault that sealed them, as in `Run.providers`. Drops the raw prompt |
+| `POST /api/scan` | `{prompt}` → `{scanId, findings: Finding[], proposed: Policy[], events: TraceEvent[], inputs: {call, sent}[], sweeper: {provider, status: "ok" \| "failed" \| "skipped", error?, reason?, failedFlags}, providers: {vault: "1password" \| "fixture"}}`. Runs the rules, seals their hits, then runs the sweeper over what they missed and seals its valid flags (`findings[].source`: `"pattern"` = a rule, `"grok"` = the sweeper). `events` are the detect and seal events in order; `inputs` are exactly what the sweeper sent. If the sweeper fails, the rules' hits stay sealed and `sweeper.status` is `"failed"`; if nothing left could be a secret it is `"skipped"` (api@8) with `reason`. `providers.vault` (api@4) names the vault that sealed them, as in `Run.providers`. Drops the raw prompt |
 | `POST /api/run` | `{mode: "protected", scanId, policies}` or `{mode: "unprotected", prompt}` → `Run` |
 | `GET /api/runs/:id` | → `Run` |
 | `POST /api/agent` | `{target: "naive" \| "protected", message}` → `Run` (api@6). A new user message to a built-in agent's current state: protected runs on its last sweep's sealed session and policies; naive runs on raw memory (a fresh day of use if it has none or a sweep sealed it). 409 if a sweep or audit is running on it, or `"sweep protected first"` before protected has a session; 400 on a bad body. Reset clears both agents |
@@ -176,7 +178,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 ### fixtures@4: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`, `sweep-protected` (fixtures@4: the protected agent's sweep, for its permissions)) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@10 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@11 parses every fixture)
 
 ## Check
 

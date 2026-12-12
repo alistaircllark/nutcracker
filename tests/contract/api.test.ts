@@ -79,12 +79,13 @@ const scripted = (ys: (text: string) => SweepYield[], fail = false): Sweeper => 
 });
 
 describe("api@5 scan: rules, then the sweeper", () => {
-  it("rule-only prompt: every finding is a rule's, sealed in order, sweeper ok", async () => {
+  it("rule-only prompt: every finding is a rule's, sealed in order; nothing left to sweep, so the sweeper is skipped (api@8)", async () => {
     const h = harness();
     const c = fresh();
     const r = ScanResponse.parse((await h.call("POST", "/api/scan", { prompt: `deploy with ${c.token} and card ${c.card}` })).json);
     expect(r.findings.map((f) => f.source)).toEqual(["pattern", "pattern"]);
-    expect(r.sweeper).toMatchObject({ provider: "fixture", status: "ok", failedFlags: 0 });
+    expect(r.sweeper).toMatchObject({ provider: "fixture", status: "skipped", failedFlags: 0, reason: expect.any(String) });
+    expect(r.inputs).toEqual([]);
     expect(r.events.map((e) => e.kind)).toEqual(["detect", "seal", "seal", "detect"]);
     expect(r.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
     expect(h.vault.ops.seal).toBe(2);

@@ -3,7 +3,7 @@
 // Grok still answers with token ranges and code maps them back to the real text locally.
 import { tokenize, type Token } from "./tokens";
 
-const CUE = /^(password|passwd|pass|pwd|passcode|passphrase|wifi|code|pin|secret|token|key|apikey|otp|login|credential|credentials|ssn)$/i;
+export const CUE = /^(password|passwd|pass|pwd|passcode|passphrase|wifi|code|pin|secret|token|key|apikey|otp|login|credential|credentials|ssn)$/i;
 const FILLER = /^(is|was|are|=|:|-|the|my|our|your|for|to|now|its|it|s|'|"|a|an|of|on|use|at|here|be)$/i;
 
 /** Compact shape: a = lowercase, A = uppercase, 9 = digit, then the length. */
