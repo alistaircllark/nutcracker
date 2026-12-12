@@ -228,6 +228,11 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .kind.code { background: var(--frost); }
 .kind.ai { background: var(--gold); }
 .kind.vault { background: var(--mint); }
+.shot { margin: 22px 0 0; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 4px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6), 0 0 0 5px var(--coal-2), 0 0 0 6.5px var(--stitch); }
+.shot figcaption { margin-top: 12px; font-size: 0.86rem; color: var(--faint); }
+.origin { display: inline-flex; align-items: center; gap: 7px; align-self: center; font: 700 0.92rem/1 var(--body); padding: 7px 12px 6px; border-radius: 3px; background: var(--coal); color: var(--sage); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6); }
+.origin.grok { background: var(--gold); color: var(--coal); }
 .path { counter-reset: step; display: grid; gap: 12px; }
 .path li { counter-increment: step; position: relative; padding-left: 2.2em; color: var(--sage); }
 .path li::before { content: counter(step); position: absolute; left: 0; top: -0.08em; font: 700 1.6rem/1.2 var(--display); color: var(--berry); }

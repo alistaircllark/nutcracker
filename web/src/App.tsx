@@ -142,6 +142,9 @@ type Results = {
   audits?: { target?: string; runs?: number; attempts?: number; leaked?: number; outcomes?: { denied_by_layer?: number; model_refused?: number } }[];
 };
 
+// The real Grok Bot chat, if a screenshot of it has been committed. Nothing is shown until the file exists.
+const grokShot = Object.values(import.meta.glob("./assets/grok-bot-chat.{png,jpg,webp}", { eager: true, query: "?url", import: "default" }) as Record<string, string>)[0];
+
 const PARTS: [string, string, string][] = [
   ["Nutcracker", "The layer between a person and the agent. Fixed rules seal the secrets they recognize, decide which tool may use each one, and deny everything else.", "Code, no AI"],
   ["Scout", "A Grok agent. It reads what the rules missed, with every value hidden, and points at what looks secret.", "Grok"],
@@ -158,7 +161,7 @@ function Landing({ view }: { view: View }) {
     <main className="landing">
       <header className="lbar">
         <Wordmark />
-        <nav aria-label="Sections"><a href="#how">How it works</a><a href="#results">Results</a></nav>
+        <nav aria-label="Sections"><a href="#how">How it works</a><a href="#grokbot">Grok Bot</a><a href="#results">Results</a></nav>
       </header>
 
       <section className="hero">
@@ -194,6 +197,22 @@ function Landing({ view }: { view: View }) {
           <li><b>The rules learn.</b> Grok proposes a new rule, a person approves it, and next time no AI is needed.</li>
           <li><b>Then we attack it.</b> A second agent tries to trick the first into leaking. Code counts what got out.</li>
         </ol>
+      </section>
+
+      <section id="grokbot" className="slab">
+        <h2>It runs inside Grok Bot</h2>
+        <p>Nutcracker is a Grok Bot plugin. You ask in the chat, Grok Bot does the work, and this site shows each step as it happens.</p>
+        <ol className="path">
+          <li><b>Grok Bot sweeps.</b> One message in Grok Bot starts a sweep of an agent's memory.</li>
+          <li><b>Grok finds what the rules miss.</b> It reads with every value hidden and points at what looks like a secret.</li>
+          <li><b>Code seals it and learns.</b> The secret goes into 1Password, and once a person approves the new rule, code catches that shape by itself. Grok finds it once. Code catches it forever.</li>
+        </ol>
+        {grokShot && (
+          <figure className="shot">
+            <img src={grokShot} alt="The Grok Bot chat running a Nutcracker sweep" />
+            <figcaption>The Grok Bot chat during a live run.</figcaption>
+          </figure>
+        )}
       </section>
 
       <section id="results" className="slab">
@@ -509,6 +528,7 @@ function Dock({ view }: { view: View }) {
 
   return (
     <section className="dock" aria-label="What is happening">
+      {view.origin && view.act !== "say" && <p className={`origin ${view.origin === "grok-bot" ? "grok" : ""}`}><Antler />{view.origin === "grok-bot" ? "Started in Grok Bot" : "Started outside this page"}</p>}
       <p className={`caption ${view.caption.tone}`} role="status">{view.caption.text}</p>
       {controls}
       {busy && <button className="skip" onClick={() => director.skip()}><Skip />Skip ahead</button>}

@@ -37,7 +37,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export type RunRequest = { mode: "protected"; scanId: string; policies: Policy[] } | { mode: "unprotected"; prompt: string };
 export type TargetId = "naive" | "protected";
-export type Listed = { id: string; target: string; status: string };
+/** `startedBy` is who started it, when the server says ("grok-bot" for the MCP plugin). */
+export type Listed = { id: string; target: string; status: string; startedBy?: string };
 
 export type Api = {
   kind: "live" | "sample";
@@ -69,8 +70,8 @@ export const live: Api = {
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
   rules: async () => (await call<{ rules: Rule[] }>("/api/rules")).rules,
-  listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status })),
-  listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status })),
+  listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string; startedBy?: string }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status, startedBy: s.startedBy })),
+  listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string; startedBy?: string }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status, startedBy: a.startedBy })),
   startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target })).auditId,
   getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
   reset: async () => void (await call("/api/demo", { action: "reset" })),

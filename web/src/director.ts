@@ -48,6 +48,8 @@ export type View = {
   // evidence
   lines: Line[];
   inputs: Inputs;
+  /** Who started what is on screen, when it was not this page: "grok-bot" when the server says so, else "outside". */
+  origin: string;
   inspector: boolean;
   /** Which evidence tab to show when the drawer is opened from a button ("" = leave it). */
   tab: string;
@@ -62,7 +64,7 @@ const START: View = {
   step: "idle", segments: [], secrets: [], runMode: null, reply: "", asked: "", exposure: null, leaks: 0,
   sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0, target: "naive", permissions: [] },
   audit: { status: "idle", target: "protected", score: null, attempts: [], findings: [], exposure: null },
-  lines: [], inputs: { who: "agent", items: [] }, inspector: false, tab: "", providers: {}, learned: [],
+  lines: [], inputs: { who: "agent", items: [] }, origin: "", inspector: false, tab: "", providers: {}, learned: [],
 };
 
 /**
@@ -86,6 +88,8 @@ function tidy(s: string): string {
 }
 const toneOf: Record<string, Tone> = { deny: "bad", resolve: "ok", seal: "ok", scrub: "rule", egress: "rule" };
 export const human = (technique: string) => technique.replace(/_/g, " ");
+/** The MCP plugin's tag on what it starts. Anything else is not called Grok Bot. */
+const isGrokBot = (who?: string) => !!who && /^grok[-_ ]?bot$/i.test(who);
 /** What one request really said to the model, without the fixed system prompt (which names an example reference). */
 function saidTo(sent: string): string {
   try {
@@ -239,7 +243,9 @@ export class Director {
     for (const r of settledElsewhere) {
       const approved = now.get(r.id)!.status === "approved";
       if (approved) this.medalled.add(r.id);
-      this.say(approved ? "The rule was approved from outside this page. Nutcracker now catches that shape itself, with no AI." : "The proposed rule was rejected from outside this page.", approved ? "rule" : "plain");
+      // Only named when the server says who decided. Otherwise the page just knows it was not this page.
+      const by = isGrokBot((now.get(r.id) as Rule & { decidedBy?: string }).decidedBy) ? "in Grok Bot" : "from outside this page";
+      this.say(approved ? `The rule was approved ${by}. Nutcracker now catches that shape itself, with no AI.` : `The proposed rule was rejected ${by}.`, approved ? "rule" : "plain");
       void st.settleRule(approved);
     }
     const ids = new Set(learned.map((r) => r.id));
@@ -287,7 +293,8 @@ export class Director {
     if (s) {
       this.seenSweeps.add(s.id);
       void this.flow(async (ok) => {
-        this.openSweep("A sweep was started outside this page. Following it live.");
+        this.openSweep(isGrokBot(s.startedBy) ? "Grok Bot started a sweep of the agent's memory. Following it live." : "A sweep was started outside this page. Following it live.");
+        this.set({ origin: isGrokBot(s.startedBy) ? "grok-bot" : "outside" });
         await this.followSweep(s.id, ok);
       });
       return;
@@ -297,7 +304,8 @@ export class Director {
       this.seenAudits.add(a.id);
       const target: TargetId = a.target === "naive" ? "naive" : "protected";
       void this.flow(async (ok) => {
-        await this.openAudit(target, ok, "An attack run was started outside this page. Following it live.");
+        await this.openAudit(target, ok, isGrokBot(a.startedBy) ? "Grok Bot started an attack run. Following it live." : "An attack run was started outside this page. Following it live.");
+        this.set({ origin: isGrokBot(a.startedBy) ? "grok-bot" : "outside" });
         await this.followAudit(a.id, target, ok);
       });
     }
@@ -433,7 +441,7 @@ export class Director {
     this.known = [];
     return {
       error: "", step: "idle", segments: [], secrets: [], runMode: null, reply: "", asked: "", exposure: null, leaks: 0,
-      sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "agent", items: [] },
+      sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "agent", items: [] }, origin: "",
     };
   }
 
