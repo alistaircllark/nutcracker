@@ -42,6 +42,9 @@ It always names the providers the server reports, so a stand-in vault or stand-i
 
 ## Limits
 
+- It does not run on `127.0.0.1` or `localhost` pages, so Nutcracker's own site is never intercepted (the site
+  seals through the server itself).
+
 - Text only. Images and file attachments are not checked.
 - Outside grok.com, sending relies on replaying Enter; some pages need a second Enter.
 - Inside Grok's chat a ref is a dead end: nothing there can resolve it. Resolving a ref for an allowed tool, and

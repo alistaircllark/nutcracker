@@ -2,6 +2,9 @@
 // (rules first, then the Grok sweeper), swaps each one for its ref in the prompt box, and only then lets it go.
 // Fail closed: if the server can't be reached or a sealed value is still in the box, the message is not sent.
 (() => {
+  // Never guard Nutcracker's own site (or any local dev page): it seals through the server itself, and a second
+  // seal from here would hand it refs from a different scan. The manifest excludes these hosts too.
+  if (location.hostname === "127.0.0.1" || location.hostname === "localhost") return;
   const { pair, rewrite, leftovers } = globalThis.NutcrackerRedact;
   const SEND_BEAT_MS = 1400; // how long the rewritten prompt stays on screen before it is sent
 

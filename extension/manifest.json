@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nutcracker",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Seals the secrets in the text box you're sending from into 1Password before the message is sent. Grok gets a reference, never the value.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx7/eGb/81vV+49p0NY57mOsaCEooZz3dDdXQz5oA0OdarDEBgK3X3NpUHiK0dcEvhlUI544MMA4B6a7VHAL5dGs9SCRxQWSUVEbJZJkYsJANDQ7myaF4wYMGah2vCQwVv1pvnCcQOcWQ8sRb/IQ6km25+Kycfr41BUdR3J2ffTd5FzLzjyoUTDm7c+MOAa6k2e+skDOWBYtQND1JhoaDsgy9XSMWv++r5Vdz8sI14BFBlLItzwUF6K8i4Wa/eGUA+xwVJhG974kdGfnvjgOWGiRgXFX3GCYAg3yh+HjN1+iH1p2CrBzR6rrsqE1GCj2fbJ8XEzjsB1KKO4L+Hre0nQIDAQAB",
   "permissions": [
@@ -24,7 +24,11 @@
         "knit.js",
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "exclude_matches": [
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ]
     }
   ],
   "action": {
