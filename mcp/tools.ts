@@ -3,6 +3,7 @@ import { z } from "zod";
 import { audit } from "../auditor/audit";
 import { judgeRun } from "../auditor/judge";
 import { makeCanaries } from "../evals/canary";
+import { RULE_CHECKS } from "../layer/patterns";
 import { createLayer } from "../layer/pipeline";
 import { SealedSet } from "../layer/sealed";
 import { sweepMemory, type SweepRun } from "../layer/sweep";
@@ -171,7 +172,7 @@ function localBackend() {
     // Rejected proposals can contain arbitrary model text, including flagged values.
     function summary({ id, kind, status, proposedBy, pattern }: Rule) {
       return { id, kind, status, proposedBy,
-        ...(status !== "rejected" && !layer.containsSealed(pattern) && { pattern }) };
+        ...(status !== "rejected" && !layer.containsSealed(pattern) && { pattern }), ...(RULE_CHECKS[id] && { check: RULE_CHECKS[id] }) };
     }
     if (action === "list") {
       const list = rules.list().map(summary);

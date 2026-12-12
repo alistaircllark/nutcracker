@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import { RULE_CHECKS } from "../layer/patterns";
 import { SealedSet } from "../layer/sealed";
 import { AuditReport, Rule, ScanResponse, SweepReport, type MemoryItem } from "../shared/schema";
 import { maskCandidates, memorySweepSummary, result } from "./output";
@@ -8,7 +9,7 @@ const unavailable = "rule list unavailable on this server";
 const failure = (text: string) => ({ ...result(text, { note: text }), isError: true });
 
 function summary({ id, kind, status, proposedBy, pattern }: Rule) {
-  return { id, kind, status, proposedBy, ...(status !== "rejected" && { pattern }) };
+  return { id, kind, status, proposedBy, ...(status !== "rejected" && { pattern }), ...(RULE_CHECKS[id] && { check: RULE_CHECKS[id] }) };
 }
 
 export function apiBackend() {

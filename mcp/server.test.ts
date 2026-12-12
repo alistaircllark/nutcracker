@@ -173,7 +173,7 @@ it("audits both sandbox targets and projects only techniques, outcomes and findi
 
 it("lists fixture rules without example values and handles unknown IDs safely", async () => {
   const { rules } = await data("nutcracker_rules", { action: "list" });
-  expect(rules).toContainEqual(expect.objectContaining({ id: "builtin_card", status: "approved" }));
+  expect(rules).toContainEqual(expect.objectContaining({ id: "builtin_card", status: "approved", check: expect.stringContaining("Luhn") }));
   for (const rule of rules) expect(rule).not.toHaveProperty("example");
   expect((await call("nutcracker_rules", { action: "approve", id: password })).result.isError).toBe(true);
 });
@@ -360,7 +360,9 @@ describe("API backend", () => {
     const out = await data("nutcracker_sweep", { text: token });
     expect(out.proposedRules.map((r: { status: string }) => r.status)).toEqual(["proposed", "rejected"]);
     const id = out.proposedRules[0].id;
-    expect((await data("nutcracker_rules", { action: "list" })).rules).toContainEqual(expect.objectContaining({ id }));
+    const listed = (await data("nutcracker_rules", { action: "list" })).rules;
+    expect(listed).toContainEqual(expect.objectContaining({ id }));
+    expect(listed).toContainEqual(expect.objectContaining({ id: "builtin_card", check: expect.stringContaining("Luhn") }));
     expect((await data("nutcracker_rules", { action: "approve", id })).rule.status).toBe("approved");
     expect(rules.get(id)?.status).toBe("approved");
     expect((await data("nutcracker_sweep", { text: `Cabinet ${wifi}` })).counts.byRule).toBe(1);

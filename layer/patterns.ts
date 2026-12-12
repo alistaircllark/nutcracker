@@ -29,6 +29,15 @@ export function luhn(digits: string): boolean {
 // Synthetic examples are assembled from a prefix and a filler, so no key-shaped literal sits in the source.
 const fake = (prefix: string, length: number) => prefix + "EXAMPLE0".repeat(8).slice(0, length);
 
+/**
+ * What a built-in rule checks beyond its regex, in words, for anything that reads rules by their pattern alone (the
+ * MCP rules list). Without it Grok read the card rule's broad digit-run pattern as "matches any two digits" and called
+ * it a bug on stage, but cardWindows only seals 13-19 digits that pass the Luhn checksum.
+ */
+export const RULE_CHECKS: Readonly<Record<string, string>> = {
+  builtin_card: "The pattern only finds digit runs; a match is sealed only if it holds 13-19 digits that pass the Luhn checksum, so years, door codes and phone numbers are never sealed.",
+};
+
 export const BUILTIN_RULES: BuiltinRule[] = [
   { id: "builtin_openai_key", kind: "api_key", label: "OpenAI-style API key", pattern: String.raw`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}`, example: `key ${fake("sk-", 24)}`, confidence: 0.95 },
   { id: "builtin_xai_key", kind: "api_key", label: "xAI API key", pattern: String.raw`\bxai-[A-Za-z0-9]{20,}`, example: fake("xai-", 24), confidence: 0.95 },
