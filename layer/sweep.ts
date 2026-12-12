@@ -142,7 +142,7 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
         report.rules.push({ id: `rule_unvetted_${report.rules.length + 1}`, ...p, status: "rejected", proposedBy: "sweeper" });
         continue;
       }
-      const { rule } = await deps.rules.propose(p, "sweeper", { flagged });
+      const { rule } = await deps.rules.propose(p, "sweeper", { flagged, sweepId: run.sweepId });
       // The report shows the rule; a rejected rule's pattern or example could carry a value, so it's masked.
       report.rules.push(rule.status === "rejected" && flagged.some((v) => v.length >= 4 && (rule.pattern.includes(v) || rule.example.includes(v)))
         ? { ...rule, pattern: "[withheld: contained a sealed value]", example: "[withheld]" } : rule);

@@ -1,4 +1,4 @@
-// types@6 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// types@7 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
 // same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
 import { z } from "zod";
 
@@ -152,6 +152,14 @@ export const Rule = z.object({
   status: z.enum(["proposed", "approved", "rejected"]),
   proposedBy: z.enum(["sweeper", "human", "builtin"]),
   reason: z.string().optional(), // types@6: why a rejected rule was rejected (by vetting, on load, or by a human)
+  // types@7: provenance of a learned rule (builtins have none): which sweep or scan proposed it, when, and who.
+  learnedFrom: z.object({
+    sweepId: z.string().optional(),
+    scanId: z.string().optional(),
+    at: z.string(), // ISO time it was proposed
+    source: z.enum(["sweeper", "human"]),
+  }).optional(),
+  hits: z.number().int().nonnegative().optional(), // types@7: findings an approved learned rule has produced
 });
 export type Rule = z.infer<typeof Rule>;
 

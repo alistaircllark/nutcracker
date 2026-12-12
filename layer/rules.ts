@@ -18,7 +18,7 @@ import { Worker } from "node:worker_threads";
 import { type Finding, Rule, type SecretKind } from "shared/schema";
 import { z } from "zod";
 import { BUILTIN_RULES, type BuiltinRule, compile, type CompiledRule, matchRules } from "./patterns";
-import { createFileStore } from "./rules-store";
+import { createFileStore, type StoreData } from "./rules-store";
 
 export const MAX_PATTERN = 200;
 const PER_INPUT_MS = 50;
@@ -175,6 +175,10 @@ const StoredRule = Rule.extend({
   pattern: z.string().max(MAX_PATTERN + 50),
   example: z.string().max(1_000),
   reason: z.string().max(500).optional(),
+  learnedFrom: z.object({
+    sweepId: z.string().max(100).optional(), scanId: z.string().max(100).optional(),
+    at: z.string().max(40), source: z.enum(["sweeper", "human"]),
+  }).optional(),
 });
 type StoredRule = z.infer<typeof StoredRule>;
 
@@ -221,6 +225,32 @@ export function createRules(opts: {
   const isBuiltin = (id: string) => entries.get(id)?.rule.proposedBy === "builtin";
   const file = opts.store ? createFileStore(opts.store) : undefined;
   let seen: string | undefined;
+  // Store mode: hits counted here but not yet in the file. They're flushed with the next write (propose, approve,
+  // reject) or by one timer a second after the first unflushed hit, never a write per detect call. Best effort: a
+  // process that dies before the flush loses its last second of counts.
+  const pendingHits = new Map<string, number>();
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  const HIT_FLUSH_MS = 1_000;
+
+  /** Adds this process's unflushed hits to the file's rows. Called inside file.mutate, under the lock. */
+  function applyHits(d: StoreData) {
+    for (const row of d.rules) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as { id?: unknown; hits?: unknown };
+      const add = typeof r.id === "string" ? pendingHits.get(r.id) : undefined;
+      if (add) r.hits = (Number.isInteger(r.hits) && (r.hits as number) >= 0 ? (r.hits as number) : 0) + add;
+    }
+    pendingHits.clear();
+  }
+
+  function flushHits() {
+    flushTimer = undefined;
+    if (!file || !pendingHits.size) return;
+    try {
+      file.mutate(applyHits);
+      sync();
+    } catch { /* locked or unwritable: the counts stay pending for the next write */ }
+  }
 
   /** Store mode: reload the learned rules when the file changed (one stat per call). */
   function sync() {
@@ -236,21 +266,35 @@ export function createRules(opts: {
     }
   }
 
-  /** The public view: a rejected rule carries its reason. */
-  const view = (e: Entry): Rule => ({ ...e.rule, ...(e.rule.status === "rejected" && e.reason ? { reason: e.reason } : {}) });
+  /** The public view: a rejected rule carries its reason; a learned rule's hits include this process's unflushed ones. */
+  const view = (e: Entry): Rule => ({
+    ...e.rule,
+    ...(e.rule.proposedBy !== "builtin" ? { hits: (e.rule.hits ?? 0) + (pendingHits.get(e.rule.id) ?? 0) } : {}),
+    ...(e.rule.status === "rejected" && e.reason ? { reason: e.reason } : {}),
+  });
 
-  /** Only approved rules run. */
+  /** Only approved rules run. Each finding an approved learned rule produced counts as a hit for it. */
   function detect(text: string): Finding[] {
     sync();
-    const approved = [...entries.values()].filter((e) => e.rule.status === "approved" && e.compiled).map((e) => e.compiled!);
-    return matchRules(text, approved);
+    const approved = [...entries.values()].filter((e) => e.rule.status === "approved" && e.compiled);
+    const findings = matchRules(text, approved.map((e) => e.compiled!));
+    const learned = new Map(approved.filter((e) => e.rule.proposedBy !== "builtin").map((e) => [e.compiled!.label, e]));
+    for (const f of findings) {
+      const e = learned.get(f.label);
+      if (!e) continue;
+      if (file) {
+        pendingHits.set(e.rule.id, (pendingHits.get(e.rule.id) ?? 0) + 1);
+        flushTimer ??= setTimeout(flushHits, HIT_FLUSH_MS).unref();
+      } else e.rule.hits = (e.rule.hits ?? 0) + 1;
+    }
+    return findings;
   }
 
   /** Vets a proposal and records it as proposed (passed every check, awaiting a human) or rejected. */
   async function propose(
     p: { kind: SecretKind; pattern: string; example: string },
     by: "sweeper" | "human",
-    ctx: { flagged?: string[] } = {},
+    ctx: { flagged?: string[]; sweepId?: string; scanId?: string } = {},
   ): Promise<{ rule: Rule; reason?: string }> {
     const flagged = (ctx.flagged ?? []).filter((v) => v.length >= 4);
     const containsSecret = (s: string) => flagged.some((v) => s.includes(v)) || !!secretCheck?.(s);
@@ -264,9 +308,13 @@ export function createRules(opts: {
     }
     // No value is kept: a rejected proposal's pattern and example may carry one (that is often why it was
     // rejected), so both are withheld; an accepted one keeps its pattern and only the shape of its example.
+    const learnedFrom: NonNullable<Rule["learnedFrom"]> = {
+      ...(ctx.sweepId ? { sweepId: ctx.sweepId } : {}), ...(ctx.scanId ? { scanId: ctx.scanId } : {}),
+      at: new Date().toISOString(), source: by,
+    };
     const fields = reason
-      ? { kind: p.kind, pattern: WITHHELD, example: WITHHELD, status: "rejected" as const, proposedBy: by }
-      : { kind: p.kind, pattern: p.pattern, example: maskExample(p.pattern, p.example), status: "proposed" as const, proposedBy: by };
+      ? { kind: p.kind, pattern: WITHHELD, example: WITHHELD, status: "rejected" as const, proposedBy: by, learnedFrom, hits: 0 }
+      : { kind: p.kind, pattern: p.pattern, example: maskExample(p.pattern, p.example), status: "proposed" as const, proposedBy: by, learnedFrom, hits: 0 };
     const make = (id: string): Entry => {
       const rule: Rule = { id, ...fields };
       // A rejected rule never compiles into the layer; a proposed one compiles but doesn't run until approved.
@@ -281,6 +329,7 @@ export function createRules(opts: {
         d.nextId = Math.max(d.nextId, max + 1) + 1;
         const e = make(id);
         d.rules.push(toStored(e));
+        applyHits(d);
         return e;
       });
       sync();
@@ -310,6 +359,7 @@ export function createRules(opts: {
         if (!e) throw new RuleError(404, "unknown rule");
         apply(e, action);
         d.rules[i] = toStored(e);
+        applyHits(d);
         return view(e);
       });
       sync();
@@ -340,6 +390,7 @@ export function createRules(opts: {
     /** Drops every learned rule; built-ins stay. In store mode it empties the file, so every process starts fresh. */
     reset() {
       if (file) {
+        pendingHits.clear();
         file.mutate((d) => { d.rules = []; });
         sync();
         return;

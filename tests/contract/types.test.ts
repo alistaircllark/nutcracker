@@ -1,4 +1,4 @@
-// types@6 + fixtures@3: every fixture in fixtures/ parses, and every scene the UI needs exists.
+// types@7 + fixtures@3: every fixture in fixtures/ parses, and every scene the UI needs exists.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AuditReport, Run, ScanResponse, SweepReport } from "shared/schema";
@@ -14,7 +14,7 @@ const KINDS: { dir: string; schema: z.ZodType; scenes: string[] }[] = [
 ];
 const jsonIn = (dir: string) => (existsSync(join(ROOT, dir)) ? readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".json")) : []);
 
-describe("types@6", () => {
+describe("types@7", () => {
   for (const k of KINDS) {
     if (!existsSync(join(ROOT, k.dir))) {
       // Generated from a real run, never typed by hand, so they wait for the code that produces them.

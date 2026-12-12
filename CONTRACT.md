@@ -37,7 +37,7 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@6: shared/schema.ts → everyone
+### types@7: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -86,7 +86,9 @@ type Flag = { id: string; itemId: string; start: number; end: number; kind: Secr
   by: "rule" | "sweeper"; status: "sealed" | "rejected" | "failed"; ref?: Ref };
 type Rule = { id: string; kind: SecretKind; pattern: string; example: string;   // example is synthetic, kept as a shape
   status: "proposed" | "approved" | "rejected"; proposedBy: "sweeper" | "human" | "builtin";
-  reason?: string };                                // types@6: why a rejected rule was rejected; no value in any field
+  reason?: string;                                  // types@6: why a rejected rule was rejected; no value in any field
+  learnedFrom?: { sweepId?: string; scanId?: string; at: string; source: "sweeper" | "human" };  // types@7: learned rules only
+  hits?: number };                                  // types@7: findings an approved learned rule produced (flushed to the store within ~1s)
 type SweepReport = {
   sweepId: string; target: string; status: "running" | "done" | "failed";
   items: { id: string; source: MemoryItem["source"]; before: string; after: string }[];  // before is masked in the UI
@@ -154,7 +156,7 @@ type SweepReport = {
 ### fixtures@3: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@6 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@7 parses every fixture)
 
 ## Check
 

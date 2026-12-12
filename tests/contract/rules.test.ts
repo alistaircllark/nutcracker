@@ -130,11 +130,20 @@ describe("rules@3", () => {
     expect(learned.map((x) => x.status)).toEqual(["rejected", "proposed"]);
     expect(learned[0].reason).toMatch(/sealed or flagged/);
     expect(learned[1].reason).toBeUndefined();
+    // types@7: each learned rule says which sweep proposed it; once approved, the next sweep's catches count as hits.
+    for (const l of learned) expect(l.learnedFrom).toMatchObject({ sweepId, source: "sweeper" });
+    expect(learned[1].hits).toBe(0);
     const json = JSON.stringify(r.json);
     for (const c of h.agents.get("naive").planted) expect(json).not.toContain(c.value);
     expect(json).not.toContain("mk_Q7xP2wLm9Rt"); // even the model's own example is kept only as a shape
     // The same guards as every route: a foreign origin or host is refused.
     expect((await h.app.request("/api/rules", { headers: { origin: "https://evil.example" } })).status).toBe(403);
     expect((await h.app.request("http://evil.example/api/rules")).status).toBe(403);
+    h.rules.approve(learned[1].id);
+    const again = (await h.call("POST", "/api/sweep", { target: "naive" })).json.sweepId;
+    await h.sweeps.settle();
+    expect((await h.call("GET", `/api/sweep/${again}`)).json.status).toBe("done");
+    const after = (await h.call("GET", "/api/rules")).json.rules.find((x: Rule) => x.id === learned[1].id);
+    expect(after.hits).toBeGreaterThan(0);
   });
 });

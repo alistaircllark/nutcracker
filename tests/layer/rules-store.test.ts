@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Rule } from "shared/schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRules, maskExample, WITHHELD } from "../../layer/rules";
 import { RULES_FILE, rulesFileFromEnv } from "../../server/config";
 
@@ -122,7 +122,7 @@ describe("rules@3 store", () => {
     expect(good.rule.example).toBe('"SMTP_API_KEY": "xx_X0xX0xXx0"');
     const raw = readFileSync(file, "utf8");
     for (const v of ["cedar4821", "mk_Q7xP2wLm9", "mk_Real0ne"]) expect(raw).not.toContain(v);
-    expect(Object.keys(JSON.parse(raw).rules[1]).sort()).toEqual(["example", "id", "kind", "pattern", "proposedBy", "status"]);
+    expect(Object.keys(JSON.parse(raw).rules[1]).sort()).toEqual(["example", "hits", "id", "kind", "learnedFrom", "pattern", "proposedBy", "status"]);
     expect(maskExample(String.raw`(sk-[a-z]+)`, "sk-abc")).toBe(WITHHELD); // the shape no longer matches: withheld
   });
 
@@ -132,5 +132,62 @@ describe("rules@3 store", () => {
     expect(rulesFileFromEnv({})).toBe(RULES_FILE);
     expect(RULES_FILE).toMatch(/\.nutcracker[/\\]rules\.json$/);
     expect(process.env.NC_RULES_FILE).toBe("off"); // the test env never uses the real file
+  });
+});
+
+describe("types@7: rule provenance (learnedFrom, hits)", () => {
+  it("a proposal records where it came from; builtins have no provenance or hits", async () => {
+    const rules = createRules({ timing: false });
+    const swept = (await rules.propose(KEY_RULE, "sweeper", { sweepId: "sweep_abc" })).rule;
+    expect(Rule.parse(swept).learnedFrom).toMatchObject({ sweepId: "sweep_abc", source: "sweeper" });
+    expect(Number.isNaN(Date.parse(swept.learnedFrom!.at))).toBe(false);
+    expect(swept.hits).toBe(0);
+    const byHand = (await rules.propose(KEY_RULE, "human", { scanId: "scan_1" })).rule;
+    expect(byHand.learnedFrom).toMatchObject({ scanId: "scan_1", source: "human" });
+    for (const b of rules.list().filter((r) => r.proposedBy === "builtin")) {
+      expect(b.learnedFrom).toBeUndefined();
+      expect(b.hits).toBeUndefined();
+    }
+  });
+
+  it("hits count only an approved learned rule's catches", async () => {
+    const rules = createRules({ timing: false });
+    const { rule } = await rules.propose(KEY_RULE, "sweeper");
+    rules.detect(TEXT);
+    expect(rules.get(rule.id)?.hits).toBe(0); // proposed rules don't run, so they can't hit
+    rules.approve(rule.id);
+    rules.detect(TEXT);
+    rules.detect(`${TEXT} ${TEXT}`);
+    rules.detect("the password is hunter2-elf"); // a builtin's catch
+    expect(rules.get(rule.id)?.hits).toBe(3);
+  });
+
+  it("store: hits are not written per detect; they reach the file on the next write or the flush timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const file = tempFile();
+      const a = engine(file);
+      const b = engine(file);
+      const { rule } = await a.propose(KEY_RULE, "sweeper", { sweepId: "sweep_1" });
+      const other = (await a.propose({ ...KEY_RULE, pattern: String.raw`"MAIL_API_KEY":\s*"([^"]+)"`, example: '{"MAIL_API_KEY": "mk_Q7xP2wLm9"}' }, "sweeper")).rule;
+      b.approve(rule.id);
+      const before = readFileSync(file, "utf8");
+      for (let i = 0; i < 5; i++) a.detect(TEXT);
+      expect(readFileSync(file, "utf8")).toBe(before); // no write per detect call
+      expect(a.get(rule.id)?.hits).toBe(5); // this process sees its own counts at once
+      expect(b.get(rule.id)?.hits).toBe(0);
+      a.reject(other.id); // any write flushes
+      expect(b.get(rule.id)?.hits).toBe(5);
+      a.detect(TEXT);
+      vi.advanceTimersByTime(1_100); // or the timer does, a second later
+      expect(b.get(rule.id)?.hits).toBe(6);
+      expect(engine(file).get(rule.id)).toMatchObject({ hits: 6, learnedFrom: { sweepId: "sweep_1", source: "sweeper" } });
+      a.detect(TEXT);
+      b.reset(); // reset drops the rules, their hits, and a's pending count goes nowhere
+      vi.advanceTimersByTime(1_100);
+      expect(learned(engine(file).list())).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
