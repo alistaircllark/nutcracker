@@ -1,0 +1,310 @@
+// Nutcracker for Grok: holds a message at the moment you send it, has the local Nutcracker server seal its secrets
+// (rules first, then the Grok sweeper), swaps each one for its ref in the prompt box, and only then lets it go.
+// Fail closed: if the server can't be reached or a sealed value is still in the box, the message is not sent.
+(() => {
+  const { pair, rewrite, leftovers } = globalThis.NutcrackerRedact;
+  const SEND_BEAT_MS = 1400; // how long the rewritten prompt stays on screen before it is sent
+
+  let busy = false; // a scan is in flight: swallow further sends
+  let letThrough = false; // our own re-send, already checked
+  let sessionSealed = 0;
+
+  // ---------- finding Grok's composer ----------
+  const editorOf = (node) => (node instanceof Element ? node.closest('form [contenteditable="true"], form textarea') : null);
+  const sendButton = (editor) => {
+    const form = editor.closest("form");
+    return form ? form.querySelector('button[data-composer-action="send"], button[type="submit"]') : null;
+  };
+  const readText = (editor) => (editor instanceof HTMLTextAreaElement ? editor.value : editor.innerText).replace(/\u00a0/g, " ");
+
+  // ---------- rewriting the prompt box ----------
+  /** Replace the first occurrence of `value` inside one text node, through the editor's own input path. */
+  function replaceInPlace(editor, value, ref) {
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const at = node.data.replace(/\u00a0/g, " ").indexOf(value);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + value.length);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return document.execCommand("insertText", false, ref);
+    }
+    return false;
+  }
+
+  function replaceAll(editor, text) {
+    editor.focus();
+    if (editor instanceof HTMLTextAreaElement) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(editor, text);
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    document.execCommand("selectAll");
+    document.execCommand("insertText", false, text);
+  }
+
+  function applyRefs(editor, text, pairs) {
+    editor.focus();
+    if (editor instanceof HTMLTextAreaElement) {
+      replaceAll(editor, rewrite(text, pairs));
+    } else {
+      let allInPlace = true;
+      for (const p of pairs) if (!replaceInPlace(editor, p.value, p.ref)) allInPlace = false;
+      if (!allInPlace) replaceAll(editor, rewrite(text, pairs)); // a value split across formatting: rewrite the whole box
+    }
+    const now = readText(editor);
+    return leftovers(now, pairs).length === 0 && pairs.every((p) => now.includes(p.ref));
+  }
+
+  function caretToEnd(editor) {
+    if (editor instanceof HTMLTextAreaElement) return;
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function resend(editor) {
+    letThrough = true;
+    try {
+      const btn = sendButton(editor);
+      if (btn && !btn.disabled) btn.click();
+      else editor.closest("form")?.requestSubmit();
+    } finally {
+      setTimeout(() => { letThrough = false; }, 0);
+    }
+  }
+
+  // ---------- the check ----------
+  async function guard(editor) {
+    const text = readText(editor);
+    if (!text.trim()) return;
+    busy = true;
+    panel.show({ state: "checking" });
+    let res;
+    try {
+      res = await chrome.runtime.sendMessage({ type: "scan", prompt: text });
+    } catch {
+      res = { ok: false, error: "The extension was reloaded. Refresh this page." };
+    }
+    try {
+      if (!res || !res.ok) return panel.show({ state: "blocked", reason: (res && res.error) || "No answer from Nutcracker", hint: res && res.hint });
+      const scan = res.scan;
+      const pairs = pair(text, scan);
+      if (!pairs) return panel.show({ state: "blocked", reason: "The scan result didn't line up with your message", scan });
+      if (readText(editor) !== text) return panel.show({ state: "blocked", reason: "The message changed while it was being checked. Send it again", scan });
+      if (pairs.length === 0) {
+        panel.show({ state: "clean", scan });
+        return resend(editor);
+      }
+      if (!applyRefs(editor, text, pairs)) return panel.show({ state: "blocked", reason: "A sealed value was still in the box after the rewrite", scan });
+      caretToEnd(editor);
+      sessionSealed += pairs.length;
+      panel.show({ state: "sealed", scan, pairs, total: sessionSealed });
+      await new Promise((r) => setTimeout(r, SEND_BEAT_MS));
+      // Last look before it leaves: nothing sealed may have come back into the box.
+      if (leftovers(readText(editor), pairs).length) return panel.show({ state: "blocked", reason: "A sealed value came back into the box", scan });
+      resend(editor);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function intercept(e, editor) {
+    if (letThrough || !editor) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!busy) guard(editor);
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    const editor = editorOf(e.target);
+    if (editor && readText(editor).trim()) intercept(e, editor);
+  }, true);
+
+  window.addEventListener("click", (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('button[data-composer-action="send"], form button[type="submit"]') : null;
+    if (!btn) return;
+    const form = btn.closest("form");
+    const editor = form && form.querySelector('[contenteditable="true"], textarea');
+    if (editor && readText(editor).trim()) intercept(e, editor);
+  }, true);
+
+  window.addEventListener("submit", (e) => {
+    const editor = e.target instanceof Element ? e.target.querySelector('[contenteditable="true"], textarea') : null;
+    if (editor && readText(editor).trim()) intercept(e, editor);
+  }, true);
+
+  // ---------- the panel ----------
+  // Small by default: a round badge at the top-right corner of the prompt box. It opens for a result, then folds
+  // back to the badge on its own. A blocked message stays open until it's clicked.
+  const panel = (() => {
+    const FOLD_AFTER_MS = 7000;
+    const host = document.createElement("div");
+    host.id = "nutcracker-panel";
+    host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483646;";
+    const root = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { all: initial; }
+      * { box-sizing: border-box; margin: 0; }
+      .wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+        font: 13px/1.4 "Avenir Next", "Helvetica Neue", system-ui, sans-serif; color: #fff; }
+      .badge { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 4px; border: 1px solid #fff;
+        border-radius: 15px; background: #0b0b0b; color: #fff; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+      .badge:hover { border-color: #d2202f; }
+      .badge:focus-visible { outline: 2px solid #d2202f; outline-offset: 2px; }
+      .badge img { width: 22px; height: 22px; border-radius: 50%; image-rendering: pixelated; }
+      .dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+      .wrap[data-state="checking"] .dot { animation: pulse .9s ease-in-out infinite; }
+      .wrap[data-state="blocked"] .dot { background: #d2202f; }
+      .wrap[data-state="blocked"] .badge { border-color: #d2202f; }
+      @keyframes pulse { 50% { opacity: .2; } }
+      .card { width: 288px; background: #0b0b0b; border: 1px solid #fff; border-radius: 6px; overflow: hidden;
+        box-shadow: 0 10px 30px rgba(0,0,0,.5); transform-origin: bottom right; animation: open .18s cubic-bezier(.2,.8,.2,1); }
+      @keyframes open { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+      .wrap.folded .card { display: none; }
+      .in { padding: 10px 12px 10px; }
+      h2 { font: 700 14px/1.3 "Avenir Next", "Helvetica Neue", system-ui, sans-serif; color: #fff; }
+      .wrap[data-state="blocked"] h2 { color: #ff6b72; }
+      .sub { color: #bdbdbd; font-size: 12px; margin-top: 1px; }
+      .hint { margin-top: 6px; font: 10.5px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: #bdbdbd; word-break: break-all; user-select: all; }
+      ul { list-style: none; padding: 0; margin: 8px 0 0; }
+      li { display: flex; align-items: baseline; gap: 6px; padding: 4px 0; border-top: 1px solid #2b2b2b;
+        opacity: 0; animation: rise .28s cubic-bezier(.2,.8,.2,1) forwards; }
+      @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+      .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .by { flex: none; font-size: 10.5px; padding: 0 5px; border-radius: 3px; border: 1px solid #fff; color: #fff; background: transparent; }
+      .by.grok { background: #d2202f; border-color: #d2202f; color: #fff; font-weight: 600; }
+      .ref { margin-left: auto; flex: none; font: 11px/1.3 ui-monospace, "SF Mono", Menlo, monospace; color: #fff; }
+      .foot { margin-top: 7px; padding-top: 6px; border-top: 1px solid #2b2b2b; font-size: 11px; color: #bdbdbd; }
+      .foot .standin { color: #ff6b72; }
+      .warn { margin-top: 6px; color: #ff6b72; font-size: 11.5px; }
+      @media (prefers-reduced-motion: reduce) { .card, li { animation: none; opacity: 1; } .wrap[data-state="checking"] .dot { animation: none; } }
+    `;
+    const wrap = el("div", "wrap folded");
+    wrap.dataset.state = "idle";
+    const shell = el("section", "card");
+    shell.setAttribute("role", "status");
+    shell.setAttribute("aria-live", "polite");
+    const card = el("div", "in"); // what show() fills
+    shell.append(globalThis.NutcrackerKnit(288, "full"), card, globalThis.NutcrackerKnit(288, "trim"));
+    const badge = el("button", "badge");
+    badge.type = "button";
+    badge.setAttribute("aria-label", "Nutcracker: show or hide the last check");
+    const icon = document.createElement("img");
+    icon.alt = "";
+    try { icon.src = chrome.runtime.getURL("icons/icon48.png"); } catch { /* no icon outside the extension */ }
+    const dot = el("span", "dot");
+    const status = el("span", "", "Nutcracker on");
+    badge.append(icon, dot, status);
+    wrap.append(shell, badge);
+    root.append(style, wrap);
+
+    let foldTimer = 0;
+    let hasResult = false;
+    badge.addEventListener("click", () => {
+      clearTimeout(foldTimer);
+      if (hasResult) wrap.classList.toggle("folded");
+    });
+
+    function el(tag, cls, text) {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    }
+
+    /** Sit just above the prompt box's top-right corner, so the box and its send button stay clear. */
+    function place() {
+      const editor = document.querySelector('form .ProseMirror[contenteditable="true"], form [contenteditable="true"], form textarea');
+      const form = editor && editor.closest("form");
+      const r = form && form.getBoundingClientRect();
+      if (r && r.width > 0 && r.top > 120) {
+        host.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`;
+        host.style.bottom = `${Math.max(8, Math.round(innerHeight - r.top + 8))}px`;
+      } else {
+        host.style.right = "16px";
+        host.style.bottom = "16px";
+      }
+    }
+    addEventListener("resize", place);
+    setInterval(place, 1500); // the chat page re-lays itself out as messages arrive
+
+    function providers(scan) {
+      const foot = el("div", "foot");
+      const vault = scan.providers && scan.providers.vault;
+      const sweeper = scan.sweeper && scan.sweeper.provider;
+      foot.append(
+        el("span", vault === "1password" ? "" : "standin", vault === "1password" ? "1Password vault" : "Stand-in vault, not 1Password"),
+        document.createTextNode("  ·  "),
+        el("span", sweeper === "grok" ? "" : "standin", sweeper === "grok" ? "Grok sweeper" : "stand-in sweeper, not Grok"),
+      );
+      return foot;
+    }
+
+    function show(v) {
+      if (!host.isConnected) document.documentElement.append(host);
+      place();
+      clearTimeout(foldTimer);
+      hasResult = true;
+      wrap.dataset.state = v.state;
+      wrap.classList.remove("folded");
+      card.replaceChildren();
+      const live1p = !!(v.scan && v.scan.providers && v.scan.providers.vault === "1password");
+      const sweeperFailed = !!(v.scan && v.scan.sweeper && v.scan.sweeper.status === "failed");
+      const liveGrok = !!(v.scan && v.scan.sweeper && v.scan.sweeper.provider === "grok");
+      const foldSoon = () => { foldTimer = setTimeout(() => wrap.classList.add("folded"), FOLD_AFTER_MS); };
+
+      if (v.state === "checking") {
+        status.textContent = "Checking";
+        card.append(el("h2", "", "Holding your message"), el("p", "sub", "Checking for secrets before it leaves."));
+        return;
+      }
+      if (v.state === "blocked") {
+        status.textContent = "Not sent";
+        card.append(el("h2", "", "Message not sent"), el("p", "sub", v.reason + "."));
+        if (v.hint) card.append(el("p", "hint", v.hint));
+        return;
+      }
+      if (v.state === "clean") {
+        status.textContent = "Nothing to seal";
+        card.append(el("h2", "", "Nothing to seal"), el("p", "sub", "Sent as you typed it."));
+        if (sweeperFailed) card.append(el("p", "warn", "The sweeper didn't answer. Only the rules checked this."));
+        card.append(providers(v.scan));
+        return foldSoon();
+      }
+      // sealed
+      const n = v.pairs.length;
+      status.textContent = `${v.total} sealed`;
+      card.append(
+        el("h2", "", `${n} secret${n === 1 ? "" : "s"} sealed in ${live1p ? "1Password" : "the stand-in vault"}`),
+        el("p", "sub", `Grok gets ${n === 1 ? "a reference" : "references"}, never the value${n === 1 ? "" : "s"}.`),
+      );
+      const list = el("ul");
+      v.pairs.forEach((p, i) => {
+        const li = el("li");
+        li.style.animationDelay = `${i * 90}ms`;
+        // "Grok" only when the live Grok sweeper ran; the stand-in sweeper is named as what it is.
+        const byText = p.by === "rule" ? "rule" : liveGrok ? "Grok" : "stand-in";
+        li.append(el("span", "label", p.label), el("span", p.by === "rule" ? "by" : "by grok", byText), el("code", "ref", p.ref.replace(/^\[\[secret:|\]\]$/g, "")));
+        list.append(li);
+      });
+      card.append(list);
+      if (sweeperFailed) card.append(el("p", "warn", "The sweeper didn't answer. Only the rules checked this."));
+      card.append(providers(v.scan));
+      foldSoon();
+    }
+
+    document.documentElement.append(host);
+    place();
+    return { show };
+  })();
+})();

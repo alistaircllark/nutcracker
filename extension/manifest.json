@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Nutcracker for Grok",
+  "version": "0.4.0",
+  "description": "Seals the secrets in your Grok message into 1Password before the message is sent. Grok gets a reference, never the value.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx7/eGb/81vV+49p0NY57mOsaCEooZz3dDdXQz5oA0OdarDEBgK3X3NpUHiK0dcEvhlUI544MMA4B6a7VHAL5dGs9SCRxQWSUVEbJZJkYsJANDQ7myaF4wYMGah2vCQwVv1pvnCcQOcWQ8sRb/IQ6km25+Kycfr41BUdR3J2ffTd5FzLzjyoUTDm7c+MOAa6k2e+skDOWBYtQND1JhoaDsgy9XSMWv++r5Vdz8sI14BFBlLItzwUF6K8i4Wa/eGUA+xwVJhG974kdGfnvjgOWGiRgXFX3GCYAg3yh+HjN1+iH1p2CrBzR6rrsqE1GCj2fbJ8XEzjsB1KKO4L+Hre0nQIDAQAB",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://grok.com/*"
+      ],
+      "js": [
+        "redact.js",
+        "knit.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Nutcracker",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/icon48.png"
+      ],
+      "matches": [
+        "https://grok.com/*"
+      ]
+    }
+  ]
+}

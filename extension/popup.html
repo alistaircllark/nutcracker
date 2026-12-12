@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nutcracker</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 336px; font: 14px/1.45 "Avenir Next", "Helvetica Neue", system-ui, sans-serif; color: #fff; background: #0b0b0b; }
+  .in { padding: 14px 16px 16px; }
+  h1 { font: 700 12px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; }
+  p { color: #bdbdbd; margin-top: 8px; }
+  label { display: block; margin-top: 14px; font-size: 12px; color: #bdbdbd; }
+  input { width: 100%; margin-top: 4px; padding: 8px 10px; font: 13px ui-monospace, "SF Mono", Menlo, monospace; color: #fff; background: #0b0b0b; border: 1px solid #fff; border-radius: 4px; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #d2202f; outline-offset: 1px; }
+  button { margin-top: 10px; padding: 8px 12px; font: 600 13px "Avenir Next", system-ui, sans-serif; color: #0b0b0b; background: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  button:hover { background: #d2202f; color: #fff; }
+  code { display: block; margin-top: 4px; padding: 8px 10px; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: #fff; background: #1c1c1c; border-radius: 4px; word-break: break-all; user-select: all; }
+  #saved { margin-left: 8px; font-size: 12px; color: #ff6b72; }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .head img { width: 28px; height: 28px; border-radius: 6px; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+  <div id="knit"></div>
+  <div class="in">
+  <div class="head"><img src="icons/icon48.png" alt=""><h1>Nutcracker for Grok</h1></div>
+  <p>Seals the secrets in a Grok message before it's sent. Works on grok.com.</p>
+  <label for="server">Nutcracker server</label>
+  <input id="server" type="url" spellcheck="false" placeholder="http://127.0.0.1:8787">
+  <button id="save" type="button">Save</button><span id="saved" role="status"></span>
+  <label>If this address is down, ports 8787 and 8789 on this computer are tried. The server must allow this extension. Start it with:</label>
+  <code id="origin"></code>
+  </div>
+  <script src="knit.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
