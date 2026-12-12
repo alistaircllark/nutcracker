@@ -3,7 +3,7 @@
 // demo shows one at a time. A running audit can be cancelled, so a hung model or planner call can never stall a
 // reset: cancel stops waiting on it at once, marks it failed and releases its sealed session.
 import { randomUUID } from "node:crypto";
-import type { AuditReport, AuditRequest, SweepReport, Tools } from "shared/schema";
+import type { AuditList, AuditReport, AuditRequest, SweepReport, Tools } from "shared/schema";
 import { audit, type Planner } from "../auditor/audit";
 import { computeScore } from "../auditor/score";
 import { type Layer, LayerError } from "../layer/pipeline";
@@ -73,6 +73,12 @@ export function createAudits(layer: Layer, tools: Tools, opts: {
   return {
     start,
     get: (id: string) => reports.get(id),
+    /** api@5: every audit since the last reset, oldest first (one runs at a time, and reset forgets them all). */
+    list: (): AuditList["audits"] => [...reports.values()].map((r) => ({
+      auditId: r.auditId,
+      target: r.target === "protected" ? "protected" : "naive",
+      status: r.status,
+    })),
     /** Reset: cancel running audits (never wait on them) and forget every report. */
     clear: () => {
       cancelAll();

@@ -1,10 +1,17 @@
-// api@4: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
-// the sweeper over what they missed.
-import { DemoResponse, Run, ScanResponse, type SweepYield } from "shared/schema";
+// api@5: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
+// the sweeper over what they missed. GET /api/sweeps and GET /api/audits list the retained reports, oldest first,
+// so the UI can play one it didn't start (an MCP client's); same guards as every route; reset empties both.
+import { cpSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AuditList, DemoResponse, Run, ScanResponse, SweepList, type SweepYield } from "shared/schema";
 import { describe, expect, it } from "vitest";
 import type { Sweeper } from "../../layer/sweep";
+import { createApp } from "../../server/app";
 import { logLines } from "../../server/log";
 import { demoPrompt, makeCanaries } from "../../server/canary";
+import { createSweeps } from "../../server/sweeps";
+import { fixtureSweep } from "../../sweeper/sweep";
 import { createFixtureModel } from "../../targets/fixture-model";
 import { createFixtureTools } from "../../tools/fixture";
 import { createFixtureVault } from "../../layer/vault/fixture";
@@ -12,7 +19,7 @@ import { createLayer } from "../../layer/pipeline";
 import { createRules } from "../../layer/rules";
 import { harness } from "../harness";
 
-describe("api@4", () => {
+describe("api@5", () => {
   it("POST /api/scan → {scanId, findings, proposed}", async () => {
     const h = harness();
     const r = await h.call("POST", "/api/scan", { prompt: demoPrompt(makeCanaries()) });
@@ -71,7 +78,7 @@ const scripted = (ys: (text: string) => SweepYield[], fail = false): Sweeper => 
   },
 });
 
-describe("api@4 scan: rules, then the sweeper", () => {
+describe("api@5 scan: rules, then the sweeper", () => {
   it("rule-only prompt: every finding is a rule's, sealed in order, sweeper ok", async () => {
     const h = harness();
     const c = fresh();
@@ -187,5 +194,108 @@ describe("api@4 scan: rules, then the sweeper", () => {
       expect(JSON.stringify(h.modelRequests)).not.toContain(v);
       expect(logLines.slice(before).join("\n")).not.toContain(v);
     }
+  });
+});
+
+/** The fixture sweeper, held until `open()`: lets a test see a sweep while it is still running. */
+function gatedSweeper() {
+  let open!: () => void;
+  const gate = new Promise<void>((r) => { open = r; });
+  const sweeper: Sweeper = { provider: "fixture", async *run(items) { await gate; yield* fixtureSweep(items); } };
+  return { sweeper, open };
+}
+
+const sweepsOf = async (h: ReturnType<typeof harness>) => {
+  const r = await h.call("GET", "/api/sweeps");
+  expect(r.status).toBe(200);
+  expect(r.headers.get("cache-control")).toBe("no-store");
+  return SweepList.strict().parse(r.json).sweeps;
+};
+const auditsOf = async (h: ReturnType<typeof harness>) => {
+  const r = await h.call("GET", "/api/audits");
+  expect(r.status).toBe(200);
+  expect(r.headers.get("cache-control")).toBe("no-store");
+  return AuditList.strict().parse(r.json).audits;
+};
+
+describe("api@5 lists", () => {
+  it("a started sweep appears as running, then done; oldest first", async () => {
+    const g = gatedSweeper();
+    const h = harness({ sweeper: g.sweeper });
+    expect(await sweepsOf(h)).toEqual([]);
+    const first = (await h.call("POST", "/api/sweep", { target: "naive" })).json.sweepId;
+    const second = (await h.call("POST", "/api/sweep", { target: "protected" })).json.sweepId;
+    expect(await sweepsOf(h)).toEqual([
+      { sweepId: first, target: "naive", status: "running" },
+      { sweepId: second, target: "protected", status: "running" },
+    ]);
+    g.open();
+    await h.sweeps.settle();
+    expect(await sweepsOf(h)).toEqual([
+      { sweepId: first, target: "naive", status: "done" },
+      { sweepId: second, target: "protected", status: "done" },
+    ]);
+    // The same order and status as each report's own poll.
+    for (const s of await sweepsOf(h)) expect((await h.call("GET", `/api/sweep/${s.sweepId}`)).json.status).toBe(s.status);
+  });
+
+  it("an audit appears with its status; reset empties both lists", async () => {
+    const h = harness();
+    await h.call("POST", "/api/sweep", { target: "naive" });
+    await h.sweeps.settle();
+    const { auditId } = (await h.call("POST", "/api/audit", { target: "naive" })).json;
+    const running = await auditsOf(h);
+    expect(running).toHaveLength(1);
+    expect(running[0]).toMatchObject({ auditId, target: "naive" });
+    await h.audits.settle();
+    expect(await auditsOf(h)).toEqual([{ auditId, target: "naive", status: "done" }]);
+    expect(await sweepsOf(h)).toHaveLength(1);
+
+    expect((await h.call("POST", "/api/demo", { action: "reset" })).status).toBe(200);
+    expect(await sweepsOf(h)).toEqual([]);
+    expect(await auditsOf(h)).toEqual([]);
+  });
+
+  it("a protected audit's own memory sweep is listed too (target \"protected\")", async () => {
+    const h = harness();
+    await h.call("POST", "/api/audit", { target: "protected" });
+    await h.audits.settle();
+    await h.sweeps.settle();
+    expect((await sweepsOf(h)).map((s) => s.target)).toContain("protected");
+  });
+
+  it("a foreign Origin or Host gets 403 on both", async () => {
+    const h = harness();
+    for (const path of ["/api/sweeps", "/api/audits"]) {
+      expect((await h.app.request(path, { headers: { origin: "https://evil.example" } })).status).toBe(403);
+      expect((await h.app.request(path, { headers: { host: "evil.example" } })).status).toBe(403);
+      expect((await h.app.request(path, { headers: { origin: "http://localhost:5173" } })).status).toBe(200);
+    }
+  });
+
+  it("canary scan: a {file} sweep is labelled \"file\"; no planted value, file name or path in either list", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nc-import-"));
+    cpSync(join(import.meta.dirname, "../../sweeper/import/fixtures/claude"), join(dir, "claude"), { recursive: true });
+    const h = harness();
+    const sweeps = createSweeps(h.layer, h.agents, { importDir: dir });
+    const app = createApp(h.layer, h.audits, { sweeps, agents: h.agents, rules: h.rules });
+    sweeps.start({ target: { file: "claude/conversations.json" } });
+    sweeps.start({ target: "naive" });
+    await sweeps.settle();
+    await (await app.request("/api/audit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ target: "protected" }) })).text();
+    await h.audits.settle();
+
+    const body = await (await app.request("/api/sweeps")).text();
+    const list = SweepList.strict().parse(JSON.parse(body)).sweeps;
+    expect(list.map((s) => s.target)).toEqual(["file", "naive"]);
+    expect(list.every((s) => s.status === "done")).toBe(true);
+    const audits = await (await app.request("/api/audits")).text();
+    expect(AuditList.strict().parse(JSON.parse(audits)).audits).toEqual([expect.objectContaining({ target: "protected", status: "done" })]);
+
+    const scanned = body + audits;
+    const values = [...h.agents.get("naive").planted, ...h.agents.get("protected").planted].map((c) => c.value);
+    expect(values.length).toBeGreaterThan(0);
+    for (const v of values) expect(scanned).not.toContain(v);
+    for (const leak of [dir, "claude", "conversations", "/", "\\"]) expect(scanned).not.toContain(leak);
   });
 });

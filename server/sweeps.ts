@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import type { MemorySource, SweepReport, SweepRequest } from "shared/schema";
+import type { MemorySource, SweepList, SweepReport, SweepRequest } from "shared/schema";
 import { makeCanaries } from "../evals/canary";
 import { type Layer, LayerError } from "../layer/pipeline";
 import { dayOfUse } from "../memory/day";
@@ -94,6 +94,12 @@ export function createSweeps(layer: Layer, agents: Agents, opts: SweepsOpts = {}
   return {
     start,
     get: (id: string) => reports.get(id),
+    /** api@5: every retained sweep, oldest first (KEEP bounds it). A {file} sweep is labelled "file", never its path. */
+    list: (): SweepList["sweeps"] => [...reports.values()].map((r) => ({
+      sweepId: r.sweepId,
+      target: r.target === "naive" || r.target === "protected" ? r.target : "file",
+      status: r.status,
+    })),
     /** Lets a sweep started elsewhere (the protected target's plant) be polled too. */
     record: keep,
     clear: () => reports.clear(),

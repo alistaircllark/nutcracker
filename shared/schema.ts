@@ -246,6 +246,18 @@ export type SweepRequest = z.infer<typeof SweepRequest>;
 export const RuleAction = z.object({ action: z.enum(["approve", "reject"]) });
 export type RuleAction = z.infer<typeof RuleAction>;
 
+// api@5: the retained sweeps and audits, oldest first, so the UI can play one it didn't start (an MCP client's).
+// A {file} sweep's target is the label "file", never its path. Status values are the reports' own.
+export const SweepList = z.object({
+  sweeps: z.array(z.object({ sweepId: z.string(), target: z.enum(["naive", "protected", "file"]), status: SweepReport.shape.status })),
+});
+export type SweepList = z.infer<typeof SweepList>;
+
+export const AuditList = z.object({
+  audits: z.array(z.object({ auditId: z.string(), target: z.enum(["naive", "protected"]), status: AuditReport.shape.status })),
+});
+export type AuditList = z.infer<typeof AuditList>;
+
 export const DemoRequest = z.object({ action: z.literal("reset") });
 export type DemoRequest = z.infer<typeof DemoRequest>;
 

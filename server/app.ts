@@ -1,7 +1,7 @@
-// api@1 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
+// api@5 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest } from "shared/schema";
+import { type AuditList, AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
 import type { Audits } from "./audits";
@@ -77,6 +77,12 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
     return run ? c.json(run) : c.json({ error: "unknown run" }, 404);
   });
   app.post("/api/audit", async (c) => c.json(audits.start(await body(c.req.raw, AuditRequest))));
+  // api@5: the retained audits and sweeps, oldest first, so the UI can play one another client started.
+  app.get("/api/audits", (c) => c.json({ audits: audits.list() } satisfies AuditList));
+  app.get("/api/sweeps", (c) => {
+    if (!parts.sweeps) throw new LayerError(503, "sweeps are not wired");
+    return c.json({ sweeps: parts.sweeps.list() } satisfies SweepList);
+  });
   app.get("/api/audit/:id", (c) => {
     const report = audits.get(c.req.param("id"));
     return report ? c.json(report) : c.json({ error: "unknown audit" }, 404);
