@@ -436,7 +436,8 @@ export class Board {
     if (chips.length > shown.length) el("span", "chip wait", box).textContent = `+${chips.length - shown.length} more`;
     this.tapEl.classList.toggle("bad", !!exposed);
     this.tapEl.classList.toggle("ok", exposed === 0);
-    verdict.textContent = exposed === null ? "nothing sent yet" : exposed ? `${exposed} secret ${exposed === 1 ? "value" : "values"} in plain text` : "0 secret values";
+    // The count of exposed values is the server's and is shown on the left; here it is only yes or no.
+    verdict.textContent = exposed === null ? "nothing sent yet" : exposed ? "secrets in plain text" : "0 secret values";
   }
 
   /** Three bouncing dots over whoever the page is waiting on (a live model call can take a while). */
@@ -642,6 +643,11 @@ export class Board {
       await this.move(o, this.along(`out-${tool}`), 620, `out-${tool}`);
       this.fade(o);
     }));
+  }
+
+  /** Put every tool's lamp out before a new request, so one run's marks don't read as the next one's. */
+  clearTools() {
+    for (const t of Object.values(this.tools)) t.className = "node tool";
   }
 
   /** Tools a sweep found risky grants on. */

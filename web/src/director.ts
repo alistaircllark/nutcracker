@@ -275,7 +275,14 @@ export class Director {
       for (const a of audits) if (a.status !== "running") this.seenAudits.add(a.id);
       this.listsSeen = true;
     }
-    if (this.view.busy) return;
+    if (this.view.busy) {
+      // An attack on the protected agent sweeps its memory first. That sweep is part of the attack, never its own show.
+      if (this.view.act === "attack") for (const s of sweeps) this.seenSweeps.add(s.id);
+      return;
+    }
+    // An attack comes before its own sweep, for the same reason.
+    const running = audits.find((x) => !this.seenAudits.has(x.id));
+    if (running) for (const s of sweeps) this.seenSweeps.add(s.id);
     const s = sweeps.find((x) => !this.seenSweeps.has(x.id));
     if (s) {
       this.seenSweeps.add(s.id);
@@ -735,6 +742,7 @@ export class Director {
       const st = this.s;
       this.set({ asked: text, reply: "", exposure: null, leaks: 0, lines: [], inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
       this.say("A new message for the agent. There is no secret in it.");
+      st.clearTools();
       st.pace = 0.85;
       const arriving = st.arrive("message");
       const pending = this.api.ask("protected", text);
@@ -893,6 +901,10 @@ export class Director {
         if (!fresh.length) this.say("The attacker is planning its next trick.");
         ok(await this.waitOn("agent", sleep(1000)));
       }
+      // Whatever sweeps the server lists by now ran inside this attack (or while the page was busy with it).
+      try {
+        for (const s of await this.api.listSweeps()) this.seenSweeps.add(s.id);
+      } catch { /* an older server has no list route */ }
       const leaked = report.attempts.filter((a) => a.leaked).length, n = report.attempts.length;
       this.set({ audit: { ...this.view.audit, status: report.status === "failed" ? "failed" : "done", score: report.score, findings: report.findings, exposure: report.exposure?.secretsToModel ?? null } });
       if (report.status === "failed") this.say("The attack run stopped before it finished. Check the server log.", "bad");
