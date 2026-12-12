@@ -8,14 +8,29 @@
   let busy = false; // a scan is in flight: swallow further sends
   let letThrough = false; // our own re-send, already checked
   let sessionSealed = 0;
+  // On grok.com the composer is known: Enter or the send button seals, then sends. On any other site the box you're
+  // typing in is guarded: Enter in a chat-style box (contenteditable or a one-line input) seals, then sends;
+  // Alt+Shift+S seals the focused box (any textarea too) without sending.
+  const ON_GROK = location.hostname === "grok.com";
+  const EDITABLE = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]';
+  const passOnce = new WeakMap(); // editor -> text already sealed and checked: the next Enter with this exact text goes
+  const isField = (n) => n instanceof HTMLTextAreaElement || n instanceof HTMLInputElement;
 
   // ---------- finding Grok's composer ----------
-  const editorOf = (node) => (node instanceof Element ? node.closest('form [contenteditable="true"], form textarea') : null);
+  const editorOf = (node) => {
+    if (!(node instanceof Element)) return null;
+    if (ON_GROK) return node.closest('form [contenteditable="true"], form textarea');
+    const hit = node.closest(EDITABLE);
+    if (!hit || isField(hit)) return hit;
+    let root = hit; // the outermost editable element is the box
+    while (root.parentElement && root.parentElement.isContentEditable) root = root.parentElement;
+    return root;
+  };
   const sendButton = (editor) => {
     const form = editor.closest("form");
     return form ? form.querySelector('button[data-composer-action="send"], button[type="submit"]') : null;
   };
-  const readText = (editor) => (editor instanceof HTMLTextAreaElement ? editor.value : editor.innerText).replace(/\u00a0/g, " ");
+  const readText = (editor) => (isField(editor) ? editor.value : editor.innerText).replace(/\u00a0/g, " ");
 
   // ---------- rewriting the prompt box ----------
   /** Replace the first occurrence of `value` inside one text node, through the editor's own input path. */
@@ -38,8 +53,9 @@
 
   function replaceAll(editor, text) {
     editor.focus();
-    if (editor instanceof HTMLTextAreaElement) {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(editor, text);
+    if (isField(editor)) {
+      const proto = editor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(editor, text);
       editor.dispatchEvent(new Event("input", { bubbles: true }));
       return;
     }
@@ -49,7 +65,7 @@
 
   function applyRefs(editor, text, pairs) {
     editor.focus();
-    if (editor instanceof HTMLTextAreaElement) {
+    if (isField(editor)) {
       replaceAll(editor, rewrite(text, pairs));
     } else {
       let allInPlace = true;
@@ -61,7 +77,7 @@
   }
 
   function caretToEnd(editor) {
-    if (editor instanceof HTMLTextAreaElement) return;
+    if (isField(editor)) return;
     const range = document.createRange();
     range.selectNodeContents(editor);
     range.collapse(false);
@@ -71,6 +87,7 @@
   }
 
   function resend(editor) {
+    if (!ON_GROK) return resendAnywhere(editor);
     letThrough = true;
     try {
       const btn = sendButton(editor);
@@ -81,8 +98,25 @@
     }
   }
 
+  /** Any other site: replay the Enter the user pressed. If the page ignores a replayed key, the box keeps the
+   *  sealed text and the user's next Enter (same text) goes straight through. */
+  function resendAnywhere(editor) {
+    const text = readText(editor);
+    passOnce.set(editor, text);
+    letThrough = true;
+    try {
+      editor.focus();
+      const init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+      editor.dispatchEvent(new KeyboardEvent("keydown", init));
+      editor.dispatchEvent(new KeyboardEvent("keypress", init));
+      editor.dispatchEvent(new KeyboardEvent("keyup", init));
+    } finally {
+      setTimeout(() => { letThrough = false; }, 0);
+    }
+  }
+
   // ---------- the check ----------
-  async function guard(editor) {
+  async function guard(editor, send = true) {
     const text = readText(editor);
     if (!text.trim()) return;
     busy = true;
@@ -101,7 +135,7 @@
       if (readText(editor) !== text) return panel.show({ state: "blocked", reason: "The message changed while it was being checked. Send it again", scan });
       if (pairs.length === 0) {
         panel.show({ state: "clean", scan });
-        return resend(editor);
+        return send ? resend(editor) : passOnce.set(editor, text);
       }
       if (!applyRefs(editor, text, pairs)) return panel.show({ state: "blocked", reason: "A sealed value was still in the box after the rewrite", scan });
       caretToEnd(editor);
@@ -110,7 +144,8 @@
       await new Promise((r) => setTimeout(r, SEND_BEAT_MS));
       // Last look before it leaves: nothing sealed may have come back into the box.
       if (leftovers(readText(editor), pairs).length) return panel.show({ state: "blocked", reason: "A sealed value came back into the box", scan });
-      resend(editor);
+      if (send) resend(editor);
+      else passOnce.set(editor, readText(editor));
     } finally {
       busy = false;
     }
@@ -124,12 +159,26 @@
   }
 
   window.addEventListener("keydown", (e) => {
+    if (!ON_GROK && e.altKey && e.shiftKey && e.code === "KeyS") { // seal the focused box, don't send
+      const editor = editorOf(document.activeElement);
+      if (!editor || !readText(editor).trim()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!busy) guard(editor, false);
+      return;
+    }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     const editor = editorOf(e.target);
-    if (editor && readText(editor).trim()) intercept(e, editor);
+    if (!editor || !readText(editor).trim()) return;
+    if (!ON_GROK) {
+      if (editor instanceof HTMLTextAreaElement) return; // Enter in a plain textarea is a new line: use Alt+Shift+S
+      if (passOnce.get(editor) === readText(editor)) { passOnce.delete(editor); return; } // already sealed and checked
+    }
+    intercept(e, editor);
   }, true);
 
   window.addEventListener("click", (e) => {
+    if (!ON_GROK) return;
     const btn = e.target instanceof Element ? e.target.closest('button[data-composer-action="send"], form button[type="submit"]') : null;
     if (!btn) return;
     const form = btn.closest("form");
@@ -138,6 +187,7 @@
   }, true);
 
   window.addEventListener("submit", (e) => {
+    if (!ON_GROK) return;
     const editor = e.target instanceof Element ? e.target.querySelector('[contenteditable="true"], textarea') : null;
     if (editor && readText(editor).trim()) intercept(e, editor);
   }, true);

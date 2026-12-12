@@ -1,6 +1,6 @@
 # Nutcracker for Grok (Chrome extension)
 
-Type a message into grok.com. When you send it, the extension holds it, asks the local Nutcracker server to seal any
+Works in any text box. On grok.com: type a message; when you send it, the extension holds it, asks the local Nutcracker server to seal any
 secrets (`POST /api/scan`: the rules, then the Grok sweeper, then the vault), swaps each secret for its ref in the
 prompt box, and then sends it. Grok gets `[[secret:password_1]]`, never the value.
 
@@ -24,6 +24,16 @@ grok.com.
 The server address defaults to `http://127.0.0.1:8787`. Click the extension's icon to change it. If that address
 is down or doesn't accept the extension, `127.0.0.1:8789` is tried next.
 
+## Any other site
+
+The extension runs on every page, guarding the text box you're typing in:
+
+- **Enter** in a chat-style box (contenteditable, like ChatGPT, Claude or Gemini, or a one-line input) seals the
+  secrets, swaps in the refs, then replays your Enter. If a page ignores the replayed key, the sealed text stays in
+  the box: press Enter again and it goes.
+- **Alt+Shift+S** seals the focused box without sending. Use it for a plain textarea, where Enter is a new line.
+- Password fields are left alone.
+
 ## What it shows
 
 The badge opens into a small card for each send, then folds away. The card lists each sealed secret by label and ref (never the value), and who caught it: a rule or the sweeper.
@@ -33,7 +43,7 @@ It always names the providers the server reports, so a stand-in vault or stand-i
 ## Limits
 
 - Text only. Images and file attachments are not checked.
-- grok.com only.
+- Outside grok.com, sending relies on replaying Enter; some pages need a second Enter.
 - Inside Grok's chat a ref is a dead end: nothing there can resolve it. Resolving a ref for an allowed tool, and
   denying it for the others, happens in Nutcracker's own agent.
 
