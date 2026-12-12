@@ -66,13 +66,14 @@ export const live: Api = {
   run: (req) => call("/api/run", req),
   getRun: (id) => call<Run>(`/api/runs/${encodeURIComponent(id)}`).catch(() => undefined),
   ask: (target, message) => call("/api/agent", { target, message } satisfies AgentRequest),
-  startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target })).sweepId,
+  // api@7: this page says who it is, so the server never has to guess that a sweep or attack came from the site.
+  startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target, startedBy: "web" satisfies StartedBy })).sweepId,
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
   rules: async () => (await call<{ rules: Rule[] }>("/api/rules")).rules,
   listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string; startedBy?: StartedBy }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status, startedBy: s.startedBy })),
   listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string; startedBy?: StartedBy }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status, startedBy: a.startedBy })),
-  startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target })).auditId,
+  startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target, startedBy: "web" satisfies StartedBy })).auditId,
   getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
   reset: async () => void (await call("/api/demo", { action: "reset" })),
 };
