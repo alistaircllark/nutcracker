@@ -142,7 +142,7 @@ type SweepReport = {
 ### fixtures@2: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** covered by `types@4`.
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@4 parses every fixture)
 
 ## Check
 
