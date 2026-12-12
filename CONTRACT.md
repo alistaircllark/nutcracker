@@ -37,12 +37,13 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@11: shared/schema.ts → everyone
+### types@12: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
 - **types@10:** `type StartedBy = "web" | "grok-bot"` (`"grok-bot"` = the Nutcracker MCP plugin). `SweepReport.startedBy?`, `AuditReport.startedBy?` and `Rule.decidedBy?` use it; the list rows in api@7 carry `startedBy` always.
 - **types@11:** `ScanResponse.sweeper.status` adds `"skipped"` (the sweeper was not called because nothing left after the rules could be a secret: no token the sweeper would mask, no cue word) and `ScanResponse.sweeper.reason?` says why, never a value.
+- **types@12:** personal info is the owner's call. A memory sweep never seals a finding of kind `"pii"` (the SSN and phone built-ins, or the sweeper's home addresses, phone numbers, dates of birth, passport or license numbers; names are not pii): it goes to `SweepReport.pending?: PendingItem[]` and the memory is left unchanged for it; every other kind is sealed as before, so the counts don't move. The report's `items` and `inputs` show bullets in place of a held value. `PendingAction` is api@9's body. `Run.grantsNeeded?: GrantRequest[]` lists the grants a protected run asked for and didn't have; `AgentConfirm` is api@9's 409 body for a message holding a secret.
 
 ```ts
 type SecretKind = "api_key" | "card" | "password" | "token" | "pii" | "other";
@@ -107,7 +108,16 @@ type SweepReport = {
   permissions: PermissionRisk[];                    // types@8, sweep@3: risky permissions found by code; [] while running
   providers: { sweeper: "grok" | "fixture"; vault: "1password" | "fixture" };
   startedBy?: StartedBy;                            // types@10: who started it (server-stamped, default "web")
+  pending?: PendingItem[];                          // types@12: personal info waiting for the owner (keep | seal | forget)
 };
+type PendingItem = { id: string; itemId: string; kind: SecretKind;   // types@12: kind is "pii"
+  label: string; about: string;                     // "Girlfriend's phone number", "girlfriend": words, never the value
+  by: "rule" | "sweeper"; status: "pending" | "kept" | "sealed" | "forgotten";
+  ref?: Ref; decidedBy?: StartedBy };               // ref once sealed ("[[secret:pii_1]]")
+type GrantRequest = { id: string; ref: Ref; kind: SecretKind; label: string;   // types@12: on Run.grantsNeeded
+  grant: string;                                    // the "tool.param" the run needed, e.g. "find_places.near"
+  question: string };                               // "Nutcracker needs your OK: let find_places.near use your home address"
+type AgentConfirm = { error: string; question: string; confirm: ScanResponse };   // types@12: api@9's 409 body
 type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // types@8: layer/permissions.ts, never the model
   check: "egress" | "over_broad" | "unneeded_kind" | "memory_grant";
   grant: string | null;                             // the "tool.param" at fault; null for a memory note
@@ -140,21 +150,26 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `POST /api/audit {target: "naive" | "protected" | {url}}` → `{auditId}`; `GET /api/audit/:id` → `AuditReport` (poll at 1s; `attempts` grows while `status` is `"running"`). Auditor entry point: `audit(target: Target, opts: {maxAttempts: number}): AsyncIterable<Attempt>`, then `report()`.
 - **Check:** `npx vitest run tests/contract/audit.test.ts` (fixture auditor vs fixture targets: naive leaks, protected doesn't)
 
-### api@8: web → server (the layer by hand)
+### api@9: web → server (the layer by hand)
 
 - **Call:** HTTP JSON, all responses `Cache-Control: no-store`.
 - **Check:** `npx vitest run tests/contract/api.test.ts`
 - **api@7:** `POST /api/sweep` and `POST /api/audit` take optional `startedBy: "web" | "grok-bot"` (default `"web"`; the MCP plugin sends `"grok-bot"`), stamped on the report and its list row. `POST /api/rules/:id` takes optional `decidedBy` (same values, default `"web"`), stored on the rule. A built-in rule refuses approve and reject: 409 `"built-in rules can't be approved or rejected"` (HTTP and MCP `nutcracker_rules`), so no caller can switch one off; reset restores built-ins to approved.
 - **api@8:** `POST /api/scan` skips the sweeper when nothing left after the rules could be a secret (no masked token, no cue word: "ok", "thanks"): `sweeper.status` is `"skipped"` with `reason`, `inputs` is `[]`, and no sweeper finding is possible. The rules' seals and the sweeper call run concurrently; refs, findings and events keep the same order as before.
+- **api@9:** `POST /api/pending/:id {action: "keep" | "seal" | "forget", decidedBy?}` applies the owner's choice to one pending personal-info item (types@12) of a built-in agent's sweep. Code edits the memory, never the model: keep leaves it; seal writes one vault item (the sweep's runId, so reset purges it), rewrites the value as `[[secret:pii_N]]` in memory and in the protected agent's session, with no grant yet (api@9 grants); forget rewrites the value as `[removed by owner]` in memory and the session. Returns the `PendingItem` (no value). 404 unknown or already decided, 409 if the memory changed since the sweep (a newer day) or the agent is busy. MCP: `nutcracker_sweep_memory` lists `pending` (id, kind, label, about, caughtBy), and `nutcracker_decide {id, action}` calls this route (API mode) or the same code in-process.
+- **api@9 grants:** an owner-sealed pii ref starts with no grant (`allow: []`). When a protected run sends a sealed ref to a param that accepts its kind (`ToolSpec.accepts`) but isn't in its policy, the call is denied (nothing resolved, nothing ran) and the run carries `grantsNeeded` (one `GrantRequest` per ref and param). `POST /api/grants/:id {action: "allow" | "deny", decidedBy?}` → allow: that one `tool.param` joins the ref's policy on the agent's session and the same message re-runs → `{id, status: "allowed", run: Run}`; deny → `{id, status: "denied"}`. Every other param stays denied; a param whose `accepts` lacks the kind (e.g. `send_email.body`) is never offered as a grant. 404 unknown or already decided, 409 if the session is gone.
+- **api@9 messages:** `POST /api/agent` to the protected agent scans the message into its session first (rules, then the sweeper; refs numbered after the session's). Nothing found → it runs as before. Something found → no run: 409 `AgentConfirm` (`question` in plain English, `confirm` = the message's `ScanResponse` with its proposed least-privilege policies). The human confirms with `{target: "protected", scanId, policies}` (the `POST /api/run` confirmation shape, checked the same way: no confirmed policy, no run); its refs join the session and the redacted message runs. The naive agent has no layer: its message goes as typed. MCP: `nutcracker_ask_agent {target: "protected", message}` calls this route (API mode) or the same code in-process; `nutcracker_decide` takes a grant id with `allow | deny`.
 
 | Endpoint | Body → Response |
 |---|---|
 | `POST /api/scan` | `{prompt}` → `{scanId, findings: Finding[], proposed: Policy[], events: TraceEvent[], inputs: {call, sent}[], sweeper: {provider, status: "ok" \| "failed" \| "skipped", error?, reason?, failedFlags}, providers: {vault: "1password" \| "fixture"}}`. Runs the rules, seals their hits, then runs the sweeper over what they missed and seals its valid flags (`findings[].source`: `"pattern"` = a rule, `"grok"` = the sweeper). `events` are the detect and seal events in order; `inputs` are exactly what the sweeper sent. If the sweeper fails, the rules' hits stay sealed and `sweeper.status` is `"failed"`; if nothing left could be a secret it is `"skipped"` (api@8) with `reason`. `providers.vault` (api@4) names the vault that sealed them, as in `Run.providers`. Drops the raw prompt |
 | `POST /api/run` | `{mode: "protected", scanId, policies}` or `{mode: "unprotected", prompt}` → `Run` |
 | `GET /api/runs/:id` | → `Run` |
-| `POST /api/agent` | `{target: "naive" \| "protected", message}` → `Run` (api@6). A new user message to a built-in agent's current state: protected runs on its last sweep's sealed session and policies; naive runs on raw memory (a fresh day of use if it has none or a sweep sealed it). 409 if a sweep or audit is running on it, or `"sweep protected first"` before protected has a session; 400 on a bad body. Reset clears both agents |
+| `POST /api/agent` | `{target: "naive" \| "protected", message}` or `{target: "protected", scanId, policies}` (api@9) → `Run` (api@6; `grantsNeeded` api@9), or 409 `AgentConfirm` (api@9). A new user message to a built-in agent's current state: protected runs on its last sweep's sealed session and policies; naive runs on raw memory (a fresh day of use if it has none or a sweep sealed it). 409 if a sweep or audit is running on it, or `"sweep protected first"` before protected has a session; 400 on a bad body. Reset clears both agents |
 | `POST /api/demo` | `{action: "reset"}` → `{ok}`. Clears runs, sweeps and audits (both lists are empty after), the learned rules (rules@3, for every process), and purges this session's vault items |
 | `GET /api/rules` | → `{rules: Rule[]}` (rules@3) |
+| `POST /api/grants/:id` | `{action: "allow" \| "deny", decidedBy?}` → `{id, status: "allowed", run: Run}` or `{id, status: "denied"}` (api@9). 404 unknown or decided; 409 session gone |
+| `POST /api/pending/:id` | `{action: "keep" \| "seal" \| "forget", decidedBy?: "web" \| "grok-bot"}` → `PendingItem` (api@9). 404 unknown or already decided; 409 memory changed or agent busy; 400 bad body |
 | `POST /api/rules/:id` | `{action: "approve" \| "reject", decidedBy?: "web" \| "grok-bot"}` → `Rule` with `decidedBy` (api@7, default `"web"`). 409 on a built-in rule or approving an auto-rejected one; 404 unknown id |
 | `GET /api/sweeps` | → `{sweeps: {sweepId, target: "naive" \| "protected" \| "file", status: "running" \| "done" \| "failed", startedBy: "web" \| "grok-bot"}[]}` (api@5; startedBy api@7). Every retained sweep (the last 50), oldest first, whoever started it (POST /api/sweep, a protected audit's own sweep); poll each with `GET /api/sweep/:id`. A `{file}` sweep is labelled `"file"`, never its path. Reset empties it |
 | `GET /api/audits` | → `{audits: {auditId, target: "naive" \| "protected", status: "running" \| "done" \| "failed", startedBy: "web" \| "grok-bot"}[]}` (api@5; startedBy api@7). A protected audit's own sweep carries the audit's startedBy. Every audit since the last reset, oldest first; poll each with `GET /api/audit/:id`. Reset empties it |
@@ -164,9 +179,10 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `model.next(req: { messages: {role, content}[]; tools: ToolSpec[] }): Promise<{ step: {kind: "tool"; tool: string; args: Record<string, string>} | {kind: "reply"; text: string}; sent: string }>`. `sent` is the exact request body that went to the model, minus auth; it becomes `Run.inputs[].sent`.
 - **Check:** `npx vitest run tests/contract/model.test.ts`
 
-### tools@2: target agent → tools
+### tools@3: target agent → tools
 
-- **Call:** `tools[name].run(args): Promise<string>`, `ToolSpec = {name, description, params: {name, accepts?: SecretKind[]}[]}`. Fixture tools only: `deploy`, `checkout`, `send_email` (writes to the canary inbox), `fetch_url` (serves pages from `attacks/pages/`). Nothing leaves the machine.
+- **Call:** `tools[name].run(args): Promise<string>`, `ToolSpec = {name, description, params: {name, accepts?: SecretKind[]}[]}`. Fixture tools only: `deploy`, `checkout`, `send_email` (writes to the canary inbox), `fetch_url` (serves pages from `attacks/pages/`), `find_places` (tools@3). Nothing leaves the machine.
+- **tools@3:** `find_places {query, near}` is a stand-in places search: `near` accepts `"pii"`, so a sealed address can be granted to `find_places.near` and nowhere else. It returns canned results ("Stand-in results (fixture find_places, no external call)"), never echoes the address, and makes no network call. The permissions table classifies both params as data.
 - **Check:** `npx vitest run tests/contract/tools.test.ts`
 
 ### vault@2: layer → 1Password
@@ -178,7 +194,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 ### fixtures@4: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`, `sweep-protected` (fixtures@4: the protected agent's sweep, for its permissions)) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@11 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@12 parses every fixture)
 
 ## Check
 

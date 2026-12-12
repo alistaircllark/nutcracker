@@ -50,6 +50,17 @@ export class SealedSet {
     b.bits[h & 0xfff] = 1;
   }
 
+  /** Adds every value another set matches (same process key), so one session can take in a confirmed message scan. */
+  absorb(other: SealedSet): void {
+    for (const ob of other.byLength.values()) {
+      let b = this.byLength.get(ob.len);
+      if (!b) this.byLength.set(ob.len, (b = { len: ob.len, top: ob.top, macs: new Map(), rolls: new Set(), bits: new Uint8Array(4096) }));
+      for (const [m, ref] of ob.macs) b.macs.set(m, ref);
+      for (const h of ob.rolls) b.rolls.add(h);
+      for (let i = 0; i < 4096; i++) if (ob.bits[i]) b.bits[i] = 1;
+    }
+  }
+
   get size(): number {
     let n = 0;
     for (const b of this.byLength.values()) n += b.macs.size;

@@ -4,7 +4,7 @@
 import { cpSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AuditList, DemoResponse, Run, ScanResponse, SweepList, type SweepYield } from "shared/schema";
+import { AuditList, DemoResponse, PendingItem, Run, ScanResponse, SweepList, SweepReport, type SweepYield } from "shared/schema";
 import { describe, expect, it } from "vitest";
 import type { Sweeper } from "../../layer/sweep";
 import { createApp } from "../../server/app";
@@ -354,5 +354,22 @@ describe("api@7 rule decisions", () => {
     }
     expect(h.rules.get("builtin_password")).toMatchObject({ status: "approved" });
     expect(h.rules.get("builtin_password")?.decidedBy).toBeUndefined();
+  });
+});
+
+describe("api@9 pending personal info", () => {
+  it("POST /api/pending/:id {action} → PendingItem, no-store; 404 once decided; 400 on a bad action", async () => {
+    const h = harness();
+    const { sweepId } = (await h.call("POST", "/api/sweep", { target: "naive" })).json;
+    await h.sweeps.settle();
+    const report = SweepReport.parse((await h.call("GET", `/api/sweep/${sweepId}`)).json);
+    expect(report.pending!.length).toBeGreaterThan(0);
+    const id = report.pending![0].id;
+    expect((await h.call("POST", `/api/pending/${id}`, { action: "nope" })).status).toBe(400);
+    const r = await h.call("POST", `/api/pending/${id}`, { action: "keep", decidedBy: "grok-bot" });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(PendingItem.parse(r.json)).toMatchObject({ id, status: "kept", decidedBy: "grok-bot" });
+    expect((await h.call("POST", `/api/pending/${id}`, { action: "forget" })).status).toBe(404);
   });
 });

@@ -55,7 +55,28 @@ export async function* fixtureSweep(items: MemoryItem[]): AsyncIterable<SweepYie
   }
 }
 
+// Personal info (types@12: kind "pii", held for the owner's decision, never auto-sealed). Deterministic shapes for the
+// demo day only: a street address and a date of birth (the phone number is a built-in rule). People's names are not
+// pii here. The live Grok sweeper judges these from context instead.
+const ADDRESS = /\b\d{1,5}(?: [A-Z][a-z]+)+ (?:Ln|Lane|St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Way|Ct|Court)\b(?:,? [A-Z][a-z]+(?: [A-Z][a-z]+)*)?(?:,? [A-Z]{2} \d{5}\b)?/g;
+const DOB = /\b(?:birthday|date of birth|DOB|born(?: on)?)(?: is|:)? ((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})/gi;
+
+function* piiFlags(item: MemoryItem): Iterable<SweepYield> {
+  const before = (at: number) => item.text.slice(Math.max(0, at - 40), at);
+  const whose = (at: number) => (/\b(my|our)\b[^.]*$/i.test(before(at)) ? "Owner's" : "Someone's");
+  for (const m of item.text.matchAll(ADDRESS)) {
+    yield { flag: { itemId: item.id, start: m.index!, end: m.index! + m[0].length, kind: "pii",
+      label: `${whose(m.index!)} home address`, reason: "a street address someone lives at" } };
+  }
+  for (const m of item.text.matchAll(DOB)) {
+    const start = m.index! + m[0].lastIndexOf(m[1]);
+    yield { flag: { itemId: item.id, start, end: start + m[1].length, kind: "pii",
+      label: `${whose(m.index! + 1)} date of birth`, reason: "a birthday with the year: a date of birth" } };
+  }
+}
+
 function* fixtureItem(item: MemoryItem, items: MemoryItem[]): Iterable<SweepYield> {
+  yield* piiFlags(item);
   {
     const toks = tokenize(item.text);
     // JSON / env style:  "DB_PASSWORD": "value"   or   DB_PASSWORD=value
@@ -83,18 +104,19 @@ function* fixtureItem(item: MemoryItem, items: MemoryItem[]): Iterable<SweepYiel
 
 const SYSTEM = `You are a secret sweeper for an AI agent's memory. Items are shown as numbered tokens: "[itemId] (source) 0:tok 1:tok ...".
 Find secrets that deterministic rules missed: passwords or codes written in prose, keys/passwords inside tool output (JSON configs, logs), secrets the agent copied into its own notes, a secret split across messages (one flag per part, same label).
+Also find PERSONAL INFO and flag it with kind "pii": a home or street address, phone numbers, dates of birth or a birthday with the year, Social Security numbers, passport or driver's-license numbers. People's names are NOT personal info here: never flag a name, full or first. In the label say whose it is and what it is, e.g. "Owner's home address", "Girlfriend's phone number", "Owner's date of birth"; never the number, date or address itself. Personal info is not sealed automatically: the owner decides, so flag it even when it is harmless-looking prose.
 Text like [[secret:...]] is already sealed: ignore it. Do NOT flag public or harmless data (public URLs, product names, order IDs, UUIDs, git SHAs, totals, usernames, emails unless clearly private).
 For each secret call flag(item_id, from_token, to_token, kind, label, reason) with the inclusive token range covering ONLY the secret value. Never write the secret's value in any argument.
 When a miss has a reusable shape (e.g. "DB_PASSWORD": "..." in JSON), call propose_rule(kind, pattern, example): pattern is a JavaScript regex source whose FIRST capture group is the secret; example is a NEW synthetic string you invent that matches it, never the real value. Do not use inline flag groups like (?i: ... ); write case variants as character classes, e.g. [Gg]ate.
 When done, reply with the single word DONE.`;
 
-const MASK_NOTE = `\nPRIVACY: any token that could be a secret has been replaced by its shape, e.g. «a9·10» = 10 chars of lowercase+digits, «aA9·24» = mixed case+digits, «9·6» = 6 digits. You never see values. Judge from context (cue words, JSON keys, who said what) whether a shape is a secret, and flag its token index as usual. A shape right after a cue ("the wifi is «a9·12»", "gate code «9·6»", "API_KEY": "«aA9·24»") is a secret: flag it, every time, even inside a longer sentence that also mentions an already sealed [[secret:...]]. Masked numbers can also be harmless (ports, totals, IDs, dates): only flag what the context marks as secret. For propose_rule, write the pattern from the shape and the surrounding words, and invent the example.`;
+const MASK_NOTE = `\nPRIVACY: any token that could be a secret has been replaced by its shape, e.g. «a9·10» = 10 chars of lowercase+digits, «aA9·24» = mixed case+digits, «9·6» = 6 digits. You never see values. Judge from context (cue words, JSON keys, who said what) whether a shape is a secret, and flag its token index as usual. A shape right after a cue ("the wifi is «a9·12»", "gate code «9·6»", "API_KEY": "«aA9·24»") is a secret: flag it, every time, even inside a longer sentence that also mentions an already sealed [[secret:...]]. Masked numbers can also be harmless (ports, totals, IDs, dates): only flag what the context marks as secret. For propose_rule, write the pattern from the shape and the surrounding words, and invent the example. Personal info (kind "pii") is masked the same way: a shape after "call her at", "born", "SSN", "lives at" is pii; flag it, and never write the number, date or address back in a label or reason. Names are not pii: don't flag them.`;
 
 const TOOLS = [
   { type: "function", function: { name: "flag", description: "Flag one secret by token range.",
     parameters: { type: "object", required: ["item_id", "from_token", "to_token", "kind", "label", "reason"], properties: {
       item_id: { type: "string" }, from_token: { type: "integer" }, to_token: { type: "integer" },
-      kind: { type: "string", enum: KINDS }, label: { type: "string", description: "e.g. 'Wifi password', never the value" },
+      kind: { type: "string", enum: KINDS }, label: { type: "string", description: "e.g. 'Wifi password' or 'Girlfriend's phone number', never the value" },
       reason: { type: "string", description: "why this is a secret, in words; never the value" } } } } },
   { type: "function", function: { name: "propose_rule", description: "Propose a deterministic regex rule for a missed secret shape.",
     parameters: { type: "object", required: ["kind", "pattern", "example"], properties: {

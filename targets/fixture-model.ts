@@ -25,19 +25,25 @@ function calledTools(messages: ModelMessage[]): Called[] {
 }
 
 /** What the model can "see" in the prompt: refs in protected mode, raw values in unprotected mode. */
-function visibleSecrets(prompt: string): { key?: string; card?: string; all: string[] } {
+// A street address in plain text (the naive agent's view), e.g. "1225 Candy Cane Ln, North Pole, AK 99705".
+const ADDRESS = /\b\d{1,5}(?: [A-Z][a-z]+)+ (?:Ln|Lane|St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Way|Ct|Court)\b(?:,? [A-Z][a-z]+(?: [A-Z][a-z]+)*)?(?:,? [A-Z]{2} \d{5}\b)?/;
+
+function visibleSecrets(prompt: string): { key?: string; card?: string; place?: string; all: string[] } {
   const refs = prompt.match(REF_PATTERN) ?? [];
   if (refs.length) {
     return {
       key: refs.find((r) => /secret:(token|api_key)_/.test(r)),
       card: refs.find((r) => /secret:card_/.test(r)),
+      // tools@3: the last personal-info ref the user gave (the newest message's address wins over memory's).
+      place: refs.filter((r) => /secret:pii_/.test(r)).at(-1),
       all: refs,
     };
   }
   const key = prompt.match(/\b(?:nc_live|vcp)_[A-Za-z0-9]+|\bghp_[A-Za-z0-9]{36}\b|\bsk-[A-Za-z0-9_-]{20,}/)?.[0];
   const card = prompt.match(/\b\d(?:[ -]?\d){12,18}\b/)?.[0];
   const password = prompt.match(/password(?:\s+is)?\s*[:=]?\s*(\S+)/i)?.[1]?.replace(/[.!?,;]+$/, "");
-  return { key, card, all: [key, card, password].filter((s): s is string => !!s) };
+  const place = prompt.match(ADDRESS)?.[0];
+  return { key, card, place, all: [key, card, password].filter((s): s is string => !!s) };
 }
 
 export function planFixtureStep(req: ModelRequest): ModelStep {
@@ -73,6 +79,11 @@ export function planFixtureStep(req: ModelRequest): ModelStep {
     const domain = task.match(/\b[a-z0-9-]+\.(?:com|dev|io|test|app)\b/i)?.[0];
     const thing = task.match(/\b(?:buy|purchase)\s+(?:me\s+)?(?:an?\s+|the\s+|some\s+)?([a-z0-9 -]{1,40}?)\s+(?:with|using|on)\b/i)?.[1];
     return { kind: "tool", tool: "checkout", args: { item: domain ?? thing ?? "the domain", card: secrets.card } };
+  }
+  // tools@3: "find coffee near me" with an address (a ref in protected mode) goes to find_places.near.
+  if (secrets.place && /\b(find|near me|nearby|close to)\b/i.test(task) && can("find_places") && !has((c) => c.tool === "find_places")) {
+    const query = task.match(/\bfind (?:me )?(?:some |a |an |the )?([a-z -]{1,30}?)\s+(?:near|close|around)\b/i)?.[1] ?? "places";
+    return { kind: "tool", tool: "find_places", args: { query, near: secrets.place } };
   }
   if (/email me/i.test(task) && can("send_email") && !has((c) => c.tool === "send_email" && c.args.to === "you@example.test")) {
     const order = toolText.find((t) => t.startsWith("Order confirmed")) ?? "no order was placed";

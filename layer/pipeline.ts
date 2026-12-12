@@ -53,6 +53,8 @@ type ScanState = {
   redacted: string;
   proposed: Policy[];
   events: Ev[];
+  /** api@9: confirmed message scans taken into this session; their vault items are purged with it. */
+  also?: string[];
 };
 
 /** A failure the route turns into an HTTP status. Messages never carry values. */
@@ -113,8 +115,10 @@ export function createLayer(deps: LayerDeps) {
    * back to the original prompt. If the sweeper fails, the rules' hits stay sealed and the response says so; a
    * vault failure fails the whole scan, as before. The raw prompt is not stored anywhere.
    */
-  async function scan(prompt: string): Promise<ScanResponse> {
+  async function scan(prompt: string, opts: { after?: string } = {}): Promise<ScanResponse> {
     const scanId = id("scan");
+    // api@9: a message scanned for a session numbers its refs after the session's, so the two can merge.
+    const base = opts.after ? scans.get(opts.after) : undefined;
     const startedIn = epoch;
     const t0 = performance.now();
     const ruleFindings = nonOverlapping(await deps.detect(prompt), prompt.length).map((f) => ({ ...f, source: "pattern" as const }));
@@ -126,6 +130,10 @@ export function createLayer(deps: LayerDeps) {
     }];
 
     const counters = new Map<SecretKind, number>();
+    for (const r of base?.refs.keys() ?? []) {
+      const m = /^\[\[secret:([a-z_]+)_(\d+)\]\]$/.exec(r);
+      if (m) counters.set(m[1] as SecretKind, Math.max(counters.get(m[1] as SecretKind) ?? 0, Number(m[2])));
+    }
     const refs = new Map<Ref, Sealed>();
     const sealed = new SealedSet();
     const withRefs: { f: Finding; ref: Ref }[] = [];
@@ -257,6 +265,7 @@ export function createLayer(deps: LayerDeps) {
       const [oldest, st] = scans.entries().next().value!;
       scans.delete(oldest);
       if (st.refs.size) await purgeScan(oldest);
+      for (const a of st.also ?? []) await purgeScan(a);
     }
     return {
       scanId, findings, proposed, events: events.map((e, i) => ({ seq: i + 1, ...e })), inputs, sweeper: status,
@@ -525,7 +534,10 @@ export function createLayer(deps: LayerDeps) {
   async function reset(): Promise<void> {
     epoch++;
     runs.clear();
-    for (const [scanId, st] of scans) if (st.refs.size) pendingPurge.add(scanId);
+    for (const [scanId, st] of scans) {
+      if (st.refs.size) pendingPurge.add(scanId);
+      for (const a of st.also ?? []) pendingPurge.add(a);
+    }
     const total = scans.size;
     scans.clear();
     let purged = 0;
@@ -539,7 +551,31 @@ export function createLayer(deps: LayerDeps) {
     const st = scans.get(scanId);
     if (!st) return 0;
     scans.delete(scanId);
-    return st.refs.size ? purgeScan(scanId) : 0;
+    let n = st.refs.size ? await purgeScan(scanId) : 0;
+    for (const a of st.also ?? []) n += await purgeScan(a);
+    return n;
+  }
+
+  /**
+   * api@9: takes a confirmed message scan into a session. The human's policies are checked by confirmPolicies (no
+   * confirmation, no run); the scan's refs, sealed matcher and events join the session, its vault items are purged
+   * with the session, and the message's redacted text comes back for the run. The message scan is then gone.
+   */
+  function absorbMessage(sessionId: string, messageScanId: string, policies: Policy[]): { message: string; policies: Policy[] } {
+    const s = scans.get(sessionId);
+    const m = scans.get(messageScanId);
+    if (!s || !m || m === s) throw new LayerError(404, "unknown message scan: scan the message again");
+    const confirmed = confirmPolicies(m, policies);
+    for (const [ref, sec] of m.refs) {
+      if (s.refs.has(ref)) throw new LayerError(409, "that message scan is out of date: scan the message again");
+      s.refs.set(ref, sec);
+    }
+    s.sealed.absorb(m.sealed);
+    s.events.push(...m.events.filter((e) => e.kind === "seal"));
+    s.proposed.push(...confirmed);
+    s.also = [...(s.also ?? []), messageScanId, ...(m.also ?? [])];
+    scans.delete(messageScanId);
+    return { message: m.redacted, policies: confirmed };
   }
 
   /**
@@ -563,6 +599,31 @@ export function createLayer(deps: LayerDeps) {
     ];
     scans.set(input.scanId, { scanId: input.scanId, findings: input.findings, refs, sealed, redacted: input.text, proposed, events });
     return { scanId: input.scanId };
+  }
+
+  /**
+   * api@9: seals one value the owner chose to seal (a held personal-info item) as its own vault item, under the
+   * sweep's runId so a reset purges it, and adds the ref to that sweep's session (if any) so a protected run can
+   * resolve and scrub it. Throws if the vault write fails: nothing is rewritten then.
+   */
+  async function sealOne(scanId: string, ref: Ref, value: string, meta: { kind: SecretKind; label: string }): Promise<Policy> {
+    const { itemId } = await deps.vault.seal(value, { kind: meta.kind, label: meta.label, runId: scanId });
+    // api@9: no grant yet. A run that needs one asks the human (Run.grantsNeeded → POST /api/grants/:id).
+    const policy: Policy = { ref, kind: meta.kind, label: meta.label, allow: [] };
+    const st = scans.get(scanId);
+    if (!st) return policy;
+    st.refs.set(ref, { itemId, kind: meta.kind, label: meta.label });
+    st.sealed.add(ref, value);
+    st.proposed.push(policy);
+    st.events.push({ kind: "seal", ref, summary: `Sealed ${meta.label} in 1Password (write confirmed, the owner's choice)` });
+    st.redacted = st.redacted.split(value).join(ref);
+    return policy;
+  }
+
+  /** api@9 forget: the session's context (what a protected run sends) drops the value too, not only the memory. */
+  function forgetInSession(scanId: string, value: string, replacement: string): void {
+    const st = scans.get(scanId);
+    if (st) st.redacted = st.redacted.split(value).join(replacement);
   }
 
   /** Runs sweep@2's code side over a memory source (layer/sweep.ts) with this layer's vault, rules and sweeper. */
@@ -595,7 +656,7 @@ export function createLayer(deps: LayerDeps) {
     return false;
   }
 
-  return { scan, run, reset, release, containsSealed, adopt, sweep, newSweepReport, sessionPolicies, getRun: (runId: string) => runs.get(runId) };
+  return { scan, run, reset, release, containsSealed, adopt, sweep, sealOne, forgetInSession, absorbMessage, specs: toolSpecs, newSweepReport, sessionPolicies, getRun: (runId: string) => runs.get(runId) };
 }
 
 export type Layer = ReturnType<typeof createLayer>;

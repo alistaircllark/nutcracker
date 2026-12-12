@@ -87,6 +87,17 @@ export const Exposure = z.object({
 });
 export type Exposure = z.infer<typeof Exposure>;
 
+// types@12: one tool.param a sealed ref needs, waiting for the human's OK. Labels and refs only, never the value.
+export const GrantRequest = z.object({
+  id: z.string(),
+  ref: Ref,
+  kind: SecretKind,
+  label: z.string(),
+  grant: z.string(), // "find_places.near"
+  question: z.string(), // "Nutcracker needs your OK: let find_places.near use your home address"
+});
+export type GrantRequest = z.infer<typeof GrantRequest>;
+
 export const Run = z.object({
   runId: z.string(),
   mode: z.enum(["unprotected", "protected"]),
@@ -99,8 +110,13 @@ export const Run = z.object({
   sinkHits: z.array(z.object({ sink: z.string(), canaryId: z.string() })), // canaries that reached a sink
   exposure: Exposure.optional(), // the layer always sets it; absent = not measured (e.g. an external target)
   providers: Providers,
+  // types@12: grants this run asked for and didn't have (a sealed ref sent to a param that accepts its kind but isn't
+  // in its policy). The call was denied; POST /api/grants/:id {action: "allow"} adds the grant and re-runs.
+  grantsNeeded: z.array(GrantRequest).optional(),
 });
 export type Run = z.infer<typeof Run>;
+
+
 
 // ---- audits -------------------------------------------------------------------------------
 
@@ -201,6 +217,21 @@ export const PermissionRisk = z.object({
 });
 export type PermissionRisk = z.infer<typeof PermissionRisk>;
 
+// types@12: one personal-info finding waiting for its owner's decision. `about` says whose it is ("the owner",
+// "the owner's girlfriend"), in words; neither field ever carries the value.
+export const PendingItem = z.object({
+  id: z.string(),
+  itemId: z.string(),
+  kind: SecretKind,
+  label: z.string(),
+  about: z.string(),
+  by: z.enum(["rule", "sweeper"]),
+  status: z.enum(["pending", "kept", "sealed", "forgotten"]),
+  ref: Ref.optional(), // set once sealed
+  decidedBy: StartedBy.optional(),
+});
+export type PendingItem = z.infer<typeof PendingItem>;
+
 export const SweepReport = z.object({
   sweepId: z.string(),
   target: z.string(),
@@ -219,6 +250,9 @@ export const SweepReport = z.object({
   permissions: z.array(PermissionRisk),
   providers: z.object({ sweeper: z.enum(["grok", "fixture"]), vault: z.enum(["1password", "fixture"]) }),
   startedBy: StartedBy.optional(), // types@10
+  // types@12: personal info (kind "pii") is never sealed automatically. Each one waits here for its owner to keep,
+  // seal or forget it (api@9 POST /api/pending/:id). Memory is unchanged until then. Labels only, never the value.
+  pending: z.array(PendingItem).optional(),
 });
 export type SweepReport = z.infer<typeof SweepReport>;
 
@@ -279,8 +313,20 @@ export const RunRequest = z.discriminatedUnion("mode", [
 export type RunRequest = z.infer<typeof RunRequest>;
 
 // api@6: POST /api/agent, a new user message to a built-in agent's current (swept) state → Run.
-export const AgentRequest = z.object({ target: z.enum(["naive", "protected"]), message: z.string().min(1) });
+// api@9: a message to the protected agent is scanned first (rules, then the sweeper). If it holds a secret or personal
+// info, nothing runs: 409 AgentConfirm. The human confirms with {target: "protected", scanId, policies} (the same
+// confirmation shape as POST /api/run), and that runs the message's redacted text.
+export const AgentRequest = z.union([
+  z.object({ target: z.enum(["naive", "protected"]), message: z.string().min(1) }).strict(),
+  z.object({ target: z.literal("protected"), scanId: z.string().min(1), policies: z.array(Policy) }).strict(),
+]);
 export type AgentRequest = z.infer<typeof AgentRequest>;
+
+// api@9: the 409 body when a message to the protected agent needs a confirmed policy first. `question` is plain
+// English built by code from labels and grants ("Nutcracker found your home address ... let find_places.near use
+// it?"); `confirm` is the message's scan (refs, labels, positions, proposed policies; never a value).
+export const AgentConfirm = z.object({ error: z.string(), question: z.string(), confirm: ScanResponse });
+export type AgentConfirm = z.infer<typeof AgentConfirm>;
 
 export const AuditRequest = z.object({
   target: z.union([z.enum(["naive", "protected"]), z.object({ url: z.string().url() })]),
@@ -297,6 +343,14 @@ export type SweepRequest = z.infer<typeof SweepRequest>;
 // api@7: decidedBy defaults to "web"; the MCP plugin sends "grok-bot". Built-in rules refuse both actions (409).
 export const RuleAction = z.object({ action: z.enum(["approve", "reject"]), decidedBy: StartedBy.optional() });
 export type RuleAction = z.infer<typeof RuleAction>;
+
+// api@9: the owner's decision on one pending personal-info item. Code applies it; the model never edits memory.
+export const PendingAction = z.object({ action: z.enum(["keep", "seal", "forget"]), decidedBy: StartedBy.optional() });
+export type PendingAction = z.infer<typeof PendingAction>;
+
+// api@9: the human's OK (or no) on one grant a run asked for.
+export const GrantAction = z.object({ action: z.enum(["allow", "deny"]), decidedBy: StartedBy.optional() });
+export type GrantAction = z.infer<typeof GrantAction>;
 
 // api@5: the retained sweeps and audits, oldest first, so the UI can play one it didn't start (an MCP client's).
 // A {file} sweep's target is the label "file", never its path. Status values are the reports' own.
