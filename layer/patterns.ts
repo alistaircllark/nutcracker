@@ -11,6 +11,8 @@ export type BuiltinRule = {
   example: string; // synthetic
   confidence: number;
   check?: (value: string) => boolean;
+  /** Picks the secret span(s) inside a match, relative to the match (e.g. the card inside a longer digit run). */
+  refine?: (match: string) => { start: number; end: number }[];
 };
 
 export function luhn(digits: string): boolean {
@@ -33,21 +35,53 @@ export const BUILTIN_RULES: BuiltinRule[] = [
   { id: "builtin_aws_key", kind: "api_key", label: "AWS access key", pattern: String.raw`\bAKIA[0-9A-Z]{16}\b`, example: fake("AKIA", 16), confidence: 0.95 },
   { id: "builtin_github_token", kind: "token", label: "GitHub token", pattern: String.raw`\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,})\b`, example: fake("ghp_", 36), confidence: 0.95 },
   { id: "builtin_deploy_token", kind: "token", label: "Deploy token", pattern: String.raw`\b(?:vcp|nc_live)_[A-Za-z0-9]{24,}\b`, example: fake("nc_live_", 26), confidence: 0.9 },
-  { id: "builtin_card", kind: "card", label: "Payment card", pattern: String.raw`\b\d(?:[ -]?\d){12,18}\b`, example: "4242 4242 4242 4242", confidence: 0.9, check: (s) => luhn(s.replace(/\D/g, "")) },
+  // A whole run of digits (spaces and dashes allowed between them), then cardWindows finds the Luhn-valid card in
+  // it. A plain {12,18} regex was greedy: "4242 4242 4242 4242 12/28" or "4242424242424242 123" took the trailing
+  // digits too, failed Luhn, and the card went to the model in plaintext.
+  { id: "builtin_card", kind: "card", label: "Payment card", pattern: String.raw`(?<![\d])\d(?:[ -]?\d)+`, example: "4242 4242 4242 4242 12/28", confidence: 0.9, refine: cardWindows },
   {
+    // Needs a separator ("password: x", "password = x", "password is x"), so "reset my password tomorrow" seals
+    // nothing; "is" must be a whole word ("password isolde2024" isn't "password is olde2024"). One whitespace run
+    // on each side, so "password" + 50k spaces is linear, not quadratic. The value runs to the next whitespace.
     id: "builtin_password", kind: "password", label: "Password",
-    pattern: String.raw`\b(?i:password|passwd|pwd|passcode)\b(?:\s+(?i:is))?\s*[:=]?\s*["']?([^\s"',;]{4,})`,
+    pattern: String.raw`\b(?i:password|passwd|pwd|passcode)(?:\s*[:=]|\s+(?i:is)\b)\s*["']?(\S{4,})`,
     example: "the password is hunter2-elf", confidence: 0.85,
   },
 ];
 
-export type CompiledRule = { kind: SecretKind; label: string; re: RegExp; confidence: number; check?: (v: string) => boolean };
+/**
+ * The cards inside a digit run: the run is split into groups at spaces and dashes, and every window of whole
+ * consecutive groups holding 13–19 digits is Luhn-checked; the longest valid window starting earliest wins, then
+ * the search continues after it. An unseparated run is one group, so a 16-digit card followed by " 123" is found.
+ */
+export function cardWindows(run: string): { start: number; end: number }[] {
+  const groups = [...run.matchAll(/\d+/g)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, digits: m[0] }));
+  const out: { start: number; end: number }[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    let best = -1;
+    let digits = "";
+    for (let j = i; j < groups.length && digits.length + groups[j].digits.length <= 19; j++) {
+      digits += groups[j].digits;
+      if (digits.length >= 13 && luhn(digits)) best = j;
+    }
+    if (best >= 0) {
+      out.push({ start: groups[i].start, end: groups[best].end });
+      i = best;
+    }
+  }
+  return out;
+}
+
+export type CompiledRule = {
+  kind: SecretKind; label: string; re: RegExp; confidence: number;
+  check?: (v: string) => boolean; refine?: (match: string) => { start: number; end: number }[];
+};
 
 export const MAX_SCAN = 50_000; // characters per window; longer text is scanned in overlapping windows
 const OVERLAP = 512;
 
-export const compile = (r: { kind: SecretKind; label: string; pattern: string; confidence: number; check?: (v: string) => boolean }): CompiledRule =>
-  ({ kind: r.kind, label: r.label, re: new RegExp(r.pattern, "gd"), confidence: r.confidence, check: r.check });
+export const compile = (r: Omit<CompiledRule, "re"> & { pattern: string }): CompiledRule =>
+  ({ kind: r.kind, label: r.label, re: new RegExp(r.pattern, "gd"), confidence: r.confidence, check: r.check, refine: r.refine });
 
 /** Runs rules over text in windows of MAX_SCAN, so a learned rule never sees an unbounded input. */
 export function matchRules(text: string, rules: CompiledRule[]): Finding[] {
@@ -59,11 +93,19 @@ export function matchRules(text: string, rules: CompiledRule[]): Finding[] {
       for (const m of window.matchAll(r.re)) {
         const hasGroup = m.length > 1 && m[1] !== undefined;
         const raw = hasGroup ? m[1] : m[0];
-        // Sentence punctuation right after a value ("… is hunter22.") is not part of it.
-        const value = raw.replace(/[.!?)]+$/, "");
+        const rawStart = hasGroup ? m.indices![1]![0] : m.index!;
+        const push = (start: number, end: number) =>
+          found.push({ id: "", kind: r.kind, label: r.label, start: at + start, end: at + end, source: "pattern", confidence: r.confidence });
+        if (r.refine) {
+          for (const sub of r.refine(raw)) push(rawStart + sub.start, rawStart + sub.end);
+          continue;
+        }
+        // One sentence-ending "." or "," right after a value ("… is hunter22.") isn't part of it, but only when
+        // whitespace or the end of the text follows; anything else ("Hunter22!", "abcd,Xy9") is the value.
+        const after = window[rawStart + raw.length];
+        const value = /[.,]$/.test(raw) && (after === undefined || /\s/.test(after)) ? raw.slice(0, -1) : raw;
         if (!value || (r.check && !r.check(value))) continue;
-        const start = at + (hasGroup ? m.indices![1]![0] : m.index!);
-        found.push({ id: "", kind: r.kind, label: r.label, start, end: start + value.length, source: "pattern", confidence: r.confidence });
+        push(rawStart, rawStart + value.length);
       }
     }
     if (at + MAX_SCAN >= text.length) break;
