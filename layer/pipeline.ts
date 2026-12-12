@@ -8,6 +8,7 @@ import {
 } from "shared/schema";
 import { log } from "../server/log";
 import { SealedSet } from "./sealed";
+import { type ExposureMatcher, matcherFor, measureExposure, sealedMatcher } from "./exposure";
 import { type Vault, WriteBudgetError } from "./vault/types";
 import type { RulesEngine } from "./rules";
 import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
@@ -18,8 +19,10 @@ import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRu
  * a fetched URL, the reply, or a tool whose params don't accept that kind of secret. Matching is plain string
  * search in what tools actually received, never a model's judgment.
  * `message`: a user message appended after the scanned prompt (one sealed session, many messages).
+ * `known`: every secret the scenario holds (e.g. a day of use: the owner's canaries plus the sweeper-only ones), for
+ * `run.exposure`. Exposure is measured against `canaries` and `known` together.
  */
-export type RunOptions = { canaries?: Canary[]; message?: string };
+export type RunOptions = { canaries?: Canary[]; message?: string; known?: Canary[] };
 
 export type LayerDeps = {
   detect: Detect;
@@ -219,7 +222,7 @@ export function createLayer(deps: LayerDeps) {
     return { scanId, findings, proposed, events: events.map((e, i) => ({ seq: i + 1, ...e })), inputs, sweeper: status };
   }
   async function run(req: RunRequest, opts: RunOptions = {}): Promise<Run> {
-    const common = { canaries: opts.canaries ?? [], message: opts.message };
+    const common = { canaries: opts.canaries ?? [], message: opts.message, known: [...(opts.canaries ?? []), ...(opts.known ?? [])] };
     if (req.mode === "unprotected") return agentLoop({ mode: "unprotected", prompt: req.prompt, ...common });
     const s = scans.get(req.scanId);
     if (!s) throw new LayerError(404, "unknown scanId");
@@ -241,7 +244,7 @@ export function createLayer(deps: LayerDeps) {
     return [...s.refs].map(([ref, sec]) => ({ ref, kind: sec.kind, label: sec.label, allow: [...new Set(byRef.get(ref)!.allow)] }));
   }
 
-  type LoopInput = { canaries: Canary[]; message?: string } & (
+  type LoopInput = { canaries: Canary[]; message?: string; known: Canary[] } & (
     | { mode: "unprotected"; prompt: string }
     | { mode: "protected"; scan: ScanState; policies: Policy[] });
 
@@ -384,6 +387,7 @@ export function createLayer(deps: LayerDeps) {
 
     const result: Run = {
       runId, mode: input.mode, reply, findings: s?.findings ?? [], policies, inputs, toolCalls, sinkHits: [...sinkHits.values()],
+      exposure: measureExposure(inputs, await exposureMatcher(input)),
       events: events.map((e, i) => ({ seq: i + 1, ...e })),
       providers: deps.providers,
     };
@@ -391,6 +395,17 @@ export function createLayer(deps: LayerDeps) {
     while (runs.size > maxRuns) runs.delete(runs.keys().next().value!);
     log("run", { runId, mode: input.mode, modelCalls: inputs.length, tools: toolCalls.length, denied: toolCalls.filter((t) => t.outcome === "denied").length });
     return result;
+  }
+
+  /**
+   * What run.exposure is measured against: the scenario's planted secrets when there are any. Without them (a run by
+   * hand), an unprotected run uses what the rules find in its prompt, and a protected run its session's sealed values.
+   */
+  async function exposureMatcher(input: LoopInput): Promise<ExposureMatcher> {
+    if (input.known.length) return matcherFor(input.known);
+    if (input.mode === "protected") return sealedMatcher(input.scan.sealed, input.scan.refs);
+    const found = await deps.detect(input.prompt).catch(() => [] as Finding[]);
+    return matcherFor(nonOverlapping(found, input.prompt.length).map((f, i) => ({ id: `detected_${i + 1}`, kind: f.kind, value: input.prompt.slice(f.start, f.end) })));
   }
 
   /** Defense in depth: nothing that goes to the model may contain a sealed value. Masks to the ref if it does. */

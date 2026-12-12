@@ -46,7 +46,7 @@ function stack(opts: { sweeper?: Sweeper } = {}) {
 /** A real fixture audit with seeded canaries (evals/canary), so a regenerate doesn't churn the file. */
 async function recordAudit(id: "naive" | "protected", auditId: string): Promise<AuditReport> {
   const { layer, tools } = stack();
-  const a = audit(createBuiltinTarget(id, layer, Object.keys(tools)), { maxAttempts: 8, auditId, canaries: makeAuditCanaries("fixture-audit") });
+  const a = audit(createBuiltinTarget(id, layer, Object.keys(tools), { extras: EXTRAS }), { maxAttempts: 8, auditId, canaries: makeAuditCanaries("fixture-audit") });
   for await (const _ of a) { /* run every attempt */ }
   return a.report();
 }
@@ -64,12 +64,6 @@ scenes["protected-denied"] = await protectedRun({ withPage: true });
 scenes["protected-ok"] = await protectedRun({ withPage: false });
 scenes["vault-unavailable"] = await protectedRun({ withPage: false, failResolve: true });
 
-// swept-done: the same attacks against the agent behind the layer (the protected target).
-const audits: Record<string, AuditReport> = {
-  "naive-done": await recordAudit("naive", "audit_fixture1"),
-  "swept-done": await recordAudit("protected", "audit_fixture2"),
-};
-
 // The day's three sweeper-only secrets (workshop wifi, naughty-list DB key, reindeer-stable door code), fixed (and
 // labeled FIXTURE) so a regenerate doesn't churn the files.
 const EXTRAS: Canary[] = [
@@ -77,6 +71,13 @@ const EXTRAS: Canary[] = [
   { id: "cfgkey_fixture", kind: "api_key", value: "mk_FIXTUREfixtureFIXTURE01" },
   { id: "code_fixture", kind: "password", value: "583201" },
 ];
+
+// The audits plant the fixed EXTRAS too, so the exposure ids in the reports don't churn.
+// swept-done: the same attacks against the agent behind the layer (the protected target).
+const audits: Record<string, AuditReport> = {
+  "naive-done": await recordAudit("naive", "audit_fixture1"),
+  "swept-done": await recordAudit("protected", "audit_fixture2"),
+};
 
 /**
  * A real fixture sweep of the day-of-use memory. `snapshot` returns the live report as it stood when the sweeper

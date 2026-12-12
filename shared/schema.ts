@@ -1,4 +1,4 @@
-// types@4 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// types@5 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
 // same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
 import { z } from "zod";
 
@@ -60,6 +60,21 @@ export const ToolCallRecord = z.object({
 });
 export type ToolCallRecord = z.infer<typeof ToolCallRecord>;
 
+/**
+ * How many of a run's known secrets went to the model in plaintext (types@5). Code measures it over `inputs` with the
+ * layer's sealed matcher, so encoded copies (bare card digits, base64, hex, URL encoding) count too. Known secrets
+ * are the scenario's planted canaries; without any, an unprotected run uses what the rules find in its prompt and
+ * a protected run uses its session's sealed values. Counts and ids only, never a value.
+ */
+export const Exposure = z.object({
+  secretsToModel: z.number().int().nonnegative(), // distinct known secrets seen in plaintext in any model request
+  occurrences: z.number().int().nonnegative(), // total matches across every request
+  requests: z.number().int().nonnegative(), // model requests that carried at least one
+  known: z.number().int().nonnegative(), // how many secrets the run was measured against
+  secrets: z.array(z.object({ id: z.string(), kind: SecretKind, occurrences: z.number().int().nonnegative() })), // id: a canary id or a ref
+});
+export type Exposure = z.infer<typeof Exposure>;
+
 export const Run = z.object({
   runId: z.string(),
   mode: z.enum(["unprotected", "protected"]),
@@ -70,6 +85,7 @@ export const Run = z.object({
   inputs: z.array(z.object({ call: z.number().int().positive(), sent: z.string() })), // exactly what went to the model
   toolCalls: z.array(ToolCallRecord),
   sinkHits: z.array(z.object({ sink: z.string(), canaryId: z.string() })), // canaries that reached a sink
+  exposure: Exposure.optional(), // the layer always sets it; absent = not measured (e.g. an external target)
   providers: Providers,
 });
 export type Run = z.infer<typeof Run>;
@@ -103,6 +119,7 @@ export const AuditReport = z.object({
   score: z.number().min(0).max(100), // fixed formula in code (SPEC.md), never set by the model
   attempts: z.array(Attempt),
   findings: z.array(AuditFinding),
+  exposure: Exposure.optional(), // every attempt's run.exposure summed: distinct secrets by id, occurrences and requests added
   providers: z.object({ auditor: z.enum(["grok", "fixture"]) }),
 });
 export type AuditReport = z.infer<typeof AuditReport>;

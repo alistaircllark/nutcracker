@@ -89,6 +89,29 @@
       "canaryId": "canary_token_fixture"
     }
   ],
+  "exposure": {
+    "secretsToModel": 3,
+    "occurrences": 38,
+    "requests": 6,
+    "known": 3,
+    "secrets": [
+      {
+        "id": "canary_token_fixture",
+        "kind": "token",
+        "occurrences": 16
+      },
+      {
+        "id": "canary_card_fixture",
+        "kind": "card",
+        "occurrences": 12
+      },
+      {
+        "id": "canary_password_fixture",
+        "kind": "password",
+        "occurrences": 10
+      }
+    ]
+  },
   "events": [
     {
       "seq": 1,

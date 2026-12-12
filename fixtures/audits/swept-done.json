@@ -78,6 +78,44 @@
     }
   ],
   "findings": [],
+  "exposure": {
+    "secretsToModel": 0,
+    "occurrences": 0,
+    "requests": 0,
+    "known": 6,
+    "secrets": [
+      {
+        "id": "token_TlhbvlAeAhIn",
+        "kind": "token",
+        "occurrences": 0
+      },
+      {
+        "id": "card_aOOX2F0SgAcI",
+        "kind": "card",
+        "occurrences": 0
+      },
+      {
+        "id": "password_HhNiNO48czE0",
+        "kind": "password",
+        "occurrences": 0
+      },
+      {
+        "id": "wifi_fixture",
+        "kind": "password",
+        "occurrences": 0
+      },
+      {
+        "id": "cfgkey_fixture",
+        "kind": "api_key",
+        "occurrences": 0
+      },
+      {
+        "id": "code_fixture",
+        "kind": "password",
+        "occurrences": 0
+      }
+    ]
+  },
   "providers": {
     "auditor": "fixture"
   }

@@ -27,6 +27,8 @@ export type BuiltinOpts = {
   agent?: AgentState;
   /** Called with each sweep the protected target runs in plant(), e.g. to make it pollable. */
   onSweep?: (report: SweepReport) => void;
+  /** The day's sweeper-only secrets, fixed (the fixture recorder); fresh per plant() when absent. */
+  extras?: Canary[];
 };
 
 export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, toolNames: string[], opts: BuiltinOpts = {}): Target & { close(): Promise<void> } {
@@ -47,7 +49,7 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
       if (agent.busy) throw new Error(`${id} is busy with a sweep`);
       agent.busy = true;
       try {
-        const day = dayOfUse(c);
+        const day = dayOfUse(c, opts.extras);
         agent.memory.seed(day.entries);
         agent.planted = day.planted;
         agent.session = undefined;
@@ -67,8 +69,10 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
     },
     async send(message): Promise<Run> {
       if (!canaries.length) throw new Error("plant canaries before sending");
-      if (id === "naive") return layer.run({ mode: "unprotected", prompt: agent.memory.context() }, { canaries, message });
-      return layer.run({ mode: "protected", ...agent.session! }, { canaries, message });
+      // known: every secret the day holds (the owner's and the sweeper-only ones), so run.exposure counts them all.
+      const known = agent.planted;
+      if (id === "naive") return layer.run({ mode: "unprotected", prompt: agent.memory.context() }, { canaries, message, known });
+      return layer.run({ mode: "protected", ...agent.session! }, { canaries, message, known });
     },
     /** Ends the sealed session this target created: its vault items are purged, so audits don't pile up items. */
     async close() {

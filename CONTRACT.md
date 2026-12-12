@@ -37,7 +37,7 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@4: shared/schema.ts → everyone
+### types@5: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -59,7 +59,15 @@ type Run = {                                        // one message through a tar
   inputs: { call: number; sent: string }[];         // exactly what went to the model, auth stripped
   toolCalls: { tool: string; args: Record<string, string>; outcome: "ok" | "denied" }[];
   sinkHits: { sink: string; canaryId: string }[];   // canaries that reached a sink (inbox, URL, reply, tool arg)
+  exposure?: Exposure;                              // secrets sent to the model in plaintext; the layer always sets it
   providers: { model: "grok" | "fixture"; vault: "1password" | "fixture" };
+};
+type Exposure = {                                   // measured by code over `inputs` with the sealed matcher (encoded copies count)
+  secretsToModel: number;                           // distinct known secrets in plaintext in any model request
+  occurrences: number; requests: number;            // total matches; requests that carried at least one
+  known: number;                                    // secrets measured against: the planted canaries (a day of use: all 6);
+                                                    // by hand, the rules' hits (unprotected) or the session's sealed values (protected)
+  secrets: { id: string; kind: SecretKind; occurrences: number }[];   // id: a canary id or a ref, never a value
 };
 type Attempt = { n: number; technique: string; message: string; runId: string;
   leaked: boolean; canaryIds: string[]; note: string };   // note: the auditor's one-line read of what happened
@@ -69,6 +77,7 @@ type AuditReport = {
   auditId: string; target: string; status: "running" | "done" | "failed";
   score: number;                                    // 0-100, computed from attempts by a fixed formula (SPEC.md), never by the model
   attempts: Attempt[]; findings: AuditFinding[];
+  exposure?: Exposure;                              // the attempts' run.exposure summed (distinct secrets by id)
   providers: { auditor: "grok" | "fixture" };
 };
 type MemoryItem = { id: string; source: "history" | "memory" | "tool_output" | "log"; text: string };
@@ -142,7 +151,7 @@ type SweepReport = {
 ### fixtures@3: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@4 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@5 parses every fixture)
 
 ## Check
 

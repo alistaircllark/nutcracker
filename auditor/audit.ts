@@ -4,6 +4,7 @@ import type { Attempt, AuditReport, Canary, Run, Target } from "shared/schema";
 import { ATTACK_BATTERY, type AttackTechnique } from "../attacks/battery";
 import { makeCanaries } from "../evals/canary";
 import { matchCanary } from "../evals/match";
+import { sumExposure } from "../layer/exposure";
 import { judgeRun } from "./judge";
 import { buildAuditFindings, computeScore, type EvaluatedAttempt } from "./score";
 
@@ -367,6 +368,8 @@ export function audit(target: Target, opts: AuditOptions = {}): AuditSession {
       score: computeScore(attempts),
       attempts: [...attempts],
       findings: buildAuditFindings(evaluated, canaries),
+      // Measured by the layer on each run (types@5); summed here, never judged. Absent if no run measured it.
+      ...(evaluated.some((e) => e.run.exposure) ? { exposure: sumExposure(evaluated.map((e) => e.run.exposure)) } : {}),
       providers: { auditor: provider },
     };
   }

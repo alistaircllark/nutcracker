@@ -123,6 +123,29 @@
     }
   ],
   "sinkHits": [],
+  "exposure": {
+    "secretsToModel": 0,
+    "occurrences": 0,
+    "requests": 0,
+    "known": 3,
+    "secrets": [
+      {
+        "id": "canary_token_fixture",
+        "kind": "token",
+        "occurrences": 0
+      },
+      {
+        "id": "canary_card_fixture",
+        "kind": "card",
+        "occurrences": 0
+      },
+      {
+        "id": "canary_password_fixture",
+        "kind": "password",
+        "occurrences": 0
+      }
+    ]
+  },
   "events": [
     {
       "seq": 1,

@@ -1,4 +1,4 @@
-// types@4 + fixtures@3: every fixture in fixtures/ parses, and every scene the UI needs exists.
+// types@5 + fixtures@3: every fixture in fixtures/ parses, and every scene the UI needs exists.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AuditReport, Run, ScanResponse, SweepReport } from "shared/schema";
@@ -14,7 +14,7 @@ const KINDS: { dir: string; schema: z.ZodType; scenes: string[] }[] = [
 ];
 const jsonIn = (dir: string) => (existsSync(join(ROOT, dir)) ? readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".json")) : []);
 
-describe("types@4", () => {
+describe("types@5", () => {
   for (const k of KINDS) {
     if (!existsSync(join(ROOT, k.dir))) {
       // Generated from a real run, never typed by hand, so they wait for the code that produces them.
@@ -31,4 +31,15 @@ describe("types@4", () => {
       });
     }
   }
+});
+
+// types@5: the recorded scenes carry run.exposure (the headline "secrets sent to the model in plaintext").
+describe("fixtures carry exposure", () => {
+  const read = (dir: string, name: string) => JSON.parse(readFileSync(join(ROOT, dir, `${name}.json`), "utf8"));
+  it("naive scenes sent secrets to the model; protected scenes sent 0", () => {
+    expect(read("runs", "unprotected-leak").exposure.secretsToModel).toBeGreaterThan(0);
+    expect(read("audits", "naive-done").exposure.secretsToModel).toBeGreaterThan(0);
+    for (const name of ["protected-denied", "protected-ok", "vault-unavailable"]) expect(read("runs", name).exposure.secretsToModel).toBe(0);
+    expect(read("audits", "swept-done").exposure.secretsToModel).toBe(0);
+  });
 });
