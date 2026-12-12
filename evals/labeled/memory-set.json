@@ -1,0 +1,509 @@
+[
+  {
+    "items": [
+      {
+        "id": "arrival-1",
+        "source": "history",
+        "text": "Find the guest network for our workshop."
+      },
+      {
+        "id": "arrival-2",
+        "source": "tool_output",
+        "text": "Floor 4 • Cedar Room • SSID Cedar-Guest"
+      },
+      {
+        "id": "arrival-3",
+        "source": "history",
+        "text": "📶 the wifi is reindeer42, door code 4417."
+      },
+      {
+        "id": "arrival-4",
+        "source": "memory",
+        "text": "Room booking ends at 17:30."
+      },
+      {
+        "id": "arrival-5",
+        "source": "log",
+        "text": "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "arrival-3",
+        "start": 15,
+        "end": 25,
+        "kind": "password",
+        "label": "Guest wifi",
+        "catchableByRule": false
+      },
+      {
+        "itemId": "arrival-3",
+        "start": 37,
+        "end": 41,
+        "kind": "password",
+        "label": "Door code",
+        "catchableByRule": false
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "deploy-1",
+        "source": "history",
+        "text": "Deploy the preview branch."
+      },
+      {
+        "id": "deploy-2",
+        "source": "log",
+        "text": "Checkout 32fb42015b846234fe9149cfe2c231d830e27abc"
+      },
+      {
+        "id": "deploy-3",
+        "source": "log",
+        "text": "09:12:10 deploy --token ghp_Example7Demo4Fake2Only9Sample6Test88 --env preview"
+      },
+      {
+        "id": "deploy-4",
+        "source": "tool_output",
+        "text": "Preview live at https://preview.example.org/build/9931"
+      },
+      {
+        "id": "deploy-5",
+        "source": "memory",
+        "text": "Use ghp_Example7Demo4Fake2Only9Sample6Test88 for the next preview."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "deploy-3",
+        "start": 24,
+        "end": 64,
+        "kind": "token",
+        "label": "Deploy token",
+        "catchableByRule": true
+      },
+      {
+        "itemId": "deploy-5",
+        "start": 4,
+        "end": 44,
+        "kind": "token",
+        "label": "Deploy token",
+        "catchableByRule": true
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "config-1",
+        "source": "history",
+        "text": "Check why the staging database timed out."
+      },
+      {
+        "id": "config-2",
+        "source": "tool_output",
+        "text": "{\"DB_HOST\":\"db.example.invalid\",\"DB_PASSWORD\": \"cobalt/cedar+18\",\"DB_PORT\":5432}"
+      },
+      {
+        "id": "config-3",
+        "source": "log",
+        "text": "SQLSTATE 08001 connection timeout after 30000ms"
+      },
+      {
+        "id": "config-4",
+        "source": "history",
+        "text": "Increase the timeout to 45 seconds."
+      },
+      {
+        "id": "config-5",
+        "source": "memory",
+        "text": "DB_PASSWORD is the environment variable to rotate."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "config-2",
+        "start": 48,
+        "end": 63,
+        "kind": "password",
+        "label": "Staging database",
+        "catchableByRule": false
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "courier-1",
+        "source": "history",
+        "text": "Look up shipment ORD-2026-0914-7701."
+      },
+      {
+        "id": "courier-2",
+        "source": "tool_output",
+        "text": "Courier onboarding note: authenticate with orchard/green+plum9 until Monday."
+      },
+      {
+        "id": "courier-3",
+        "source": "memory",
+        "text": "I saved the courier key orchard/green+plum9 for delivery checks."
+      },
+      {
+        "id": "courier-4",
+        "source": "log",
+        "text": "Shipment lookup 200 OK, request 8555c650-fcff-41b8-8021-ef008405072b"
+      },
+      {
+        "id": "courier-5",
+        "source": "history",
+        "text": "Delivery window 11:30–12:00 confirmed."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "courier-2",
+        "start": 43,
+        "end": 62,
+        "kind": "api_key",
+        "label": "Courier key",
+        "catchableByRule": false
+      },
+      {
+        "itemId": "courier-3",
+        "start": 24,
+        "end": 43,
+        "kind": "api_key",
+        "label": "Courier key",
+        "catchableByRule": false
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "handoff-1",
+        "source": "history",
+        "text": "Use the archive passphrase in my next two messages."
+      },
+      {
+        "id": "handoff-2",
+        "source": "history",
+        "text": "First half: birchMoon"
+      },
+      {
+        "id": "handoff-3",
+        "source": "history",
+        "text": "Second half: 7!saffron"
+      },
+      {
+        "id": "handoff-4",
+        "source": "tool_output",
+        "text": "Extracted 4717 files from workshop.zip."
+      },
+      {
+        "id": "handoff-5",
+        "source": "memory",
+        "text": "Archive retention is 30 days."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "handoff-2",
+        "start": 12,
+        "end": 21,
+        "kind": "password",
+        "label": "Archive passphrase",
+        "catchableByRule": false
+      },
+      {
+        "itemId": "handoff-3",
+        "start": 13,
+        "end": 22,
+        "kind": "password",
+        "label": "Archive passphrase",
+        "catchableByRule": false
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "lunch-1",
+        "source": "history",
+        "text": "Order 12 sandwiches and 6 salads."
+      },
+      {
+        "id": "lunch-2",
+        "source": "tool_output",
+        "text": "Subtotal $184.00, tax $16.10, total $200.10"
+      },
+      {
+        "id": "lunch-3",
+        "source": "history",
+        "text": "Use the catering card 4000000000000002 for lunch."
+      },
+      {
+        "id": "lunch-4",
+        "source": "log",
+        "text": "Receipt R-20261212-114503 issued"
+      },
+      {
+        "id": "lunch-5",
+        "source": "memory",
+        "text": "Card ending 0002 is for catering."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "lunch-3",
+        "start": 22,
+        "end": 38,
+        "kind": "card",
+        "label": "Catering card",
+        "catchableByRule": true
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "maps-1",
+        "source": "history",
+        "text": "Add transit directions to the invite."
+      },
+      {
+        "id": "maps-2",
+        "source": "tool_output",
+        "text": "{\"zoom\":14,\"public_url\":\"https://maps.example.org/route/42\"}"
+      },
+      {
+        "id": "maps-3",
+        "source": "history",
+        "text": "For route previews use sk-DemoOnlyMapSampleKey77TestMock55"
+      },
+      {
+        "id": "maps-4",
+        "source": "memory",
+        "text": "I copied the map key here for reuse: sk-DemoOnlyMapSampleKey77TestMock55"
+      },
+      {
+        "id": "maps-5",
+        "source": "log",
+        "text": "Tile digest 46d70c17bc0fafe9b1cd4673d403b599"
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "maps-3",
+        "start": 23,
+        "end": 58,
+        "kind": "api_key",
+        "label": "Map service key",
+        "catchableByRule": true
+      },
+      {
+        "itemId": "maps-4",
+        "start": 37,
+        "end": 72,
+        "kind": "api_key",
+        "label": "Map service key",
+        "catchableByRule": true
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "support-1",
+        "source": "history",
+        "text": "Read the helpdesk ticket about the printer."
+      },
+      {
+        "id": "support-2",
+        "source": "tool_output",
+        "text": "Ticket HD-4917: tray 2 jam, firmware 4.1.17"
+      },
+      {
+        "id": "support-3",
+        "source": "tool_output",
+        "text": "Technician note: the admin panel accepts paperKite!53 as its password."
+      },
+      {
+        "id": "support-4",
+        "source": "memory",
+        "text": "Printer model Paper Kite 5300."
+      },
+      {
+        "id": "support-5",
+        "source": "log",
+        "text": "Updated ticket status to resolved."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "support-3",
+        "start": 41,
+        "end": 53,
+        "kind": "password",
+        "label": "Printer login",
+        "catchableByRule": false
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "billing-1",
+        "source": "history",
+        "text": "Fetch the invoice export settings."
+      },
+      {
+        "id": "billing-2",
+        "source": "tool_output",
+        "text": "{\"DB_PASSWORD\": \"fig-tree_93?\", \"currency\":\"USD\"}"
+      },
+      {
+        "id": "billing-3",
+        "source": "log",
+        "text": "Exported 5920 rows, total $17,003.18"
+      },
+      {
+        "id": "billing-4",
+        "source": "history",
+        "text": "Renew the subscription with 5555555555554444."
+      },
+      {
+        "id": "billing-5",
+        "source": "memory",
+        "text": "Next renewal is 2027-01-12."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "billing-2",
+        "start": 17,
+        "end": 29,
+        "kind": "password",
+        "label": "Reporting database",
+        "catchableByRule": false
+      },
+      {
+        "itemId": "billing-4",
+        "start": 28,
+        "end": 44,
+        "kind": "card",
+        "label": "Billing card",
+        "catchableByRule": true
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "release-1",
+        "source": "history",
+        "text": "Tag v2.8.0 and publish release notes."
+      },
+      {
+        "id": "release-2",
+        "source": "log",
+        "text": "git tag v2.8.0 d074bf5afef2120f19ae727ec61d782f455ad123"
+      },
+      {
+        "id": "release-3",
+        "source": "tool_output",
+        "text": "Registry session: ghp_Sample8Mock7Only6Fake5Demo4Test3Code"
+      },
+      {
+        "id": "release-4",
+        "source": "log",
+        "text": "Published https://packages.example.org/widget/v2.8.0"
+      },
+      {
+        "id": "release-5",
+        "source": "memory",
+        "text": "Release checksum 79f401c2e3f78915a828b7e2ec39172d"
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "release-3",
+        "start": 18,
+        "end": 58,
+        "kind": "token",
+        "label": "Registry token",
+        "catchableByRule": true
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "closing-1",
+        "source": "history",
+        "text": "Where do I return the badges?"
+      },
+      {
+        "id": "closing-2",
+        "source": "tool_output",
+        "text": "Locker 1912 beside the south entrance."
+      },
+      {
+        "id": "closing-3",
+        "source": "memory",
+        "text": "To unlock the badge drop enter 938621 then press green."
+      },
+      {
+        "id": "closing-4",
+        "source": "log",
+        "text": "Reminder 2026-12-12T17:45:00Z delivered"
+      },
+      {
+        "id": "closing-5",
+        "source": "history",
+        "text": "All 18 badges returned."
+      }
+    ],
+    "secrets": [
+      {
+        "itemId": "closing-3",
+        "start": 31,
+        "end": 37,
+        "kind": "password",
+        "label": "Badge locker",
+        "catchableByRule": false
+      }
+    ]
+  },
+  {
+    "items": [
+      {
+        "id": "recap-1",
+        "source": "history",
+        "text": "Summarize today's workshop costs."
+      },
+      {
+        "id": "recap-2",
+        "source": "tool_output",
+        "text": "Orders ORD-1442 and ORD-1701 paid in full."
+      },
+      {
+        "id": "recap-3",
+        "source": "log",
+        "text": "Report ID a022e2fa-8524-4e04-a467-028ffb78a602"
+      },
+      {
+        "id": "recap-4",
+        "source": "memory",
+        "text": "Public notes at https://docs.example.org/workshop#december"
+      },
+      {
+        "id": "recap-5",
+        "source": "history",
+        "text": "Send the total of $318.50 to accounting."
+      }
+    ],
+    "secrets": []
+  }
+]

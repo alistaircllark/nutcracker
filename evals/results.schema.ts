@@ -1,0 +1,34 @@
+import type { AuditReport, Run, SweepReport } from "../sweeper/types3"
+
+type Detection = { found: number; recall: number }
+
+/**
+ * Aggregate measurements for evals/results.json. generatedAt is ISO 8601 UTC.
+ * Count labeled spans (including each split part) for recall and leftAfter.
+ * fp counts clean strings flagged at least once on clean/test.json only.
+ * Audit counts pool attempts across runs per target. Each attempt has one
+ * outcome. Rates are fractions of the corresponding total, zero if empty.
+ * Store no plaintext canaries, messages or tool arguments here.
+ */
+export type EvalResults = {
+  generatedAt: string
+  gitSha: string
+  providers: SweepReport["providers"] & AuditReport["providers"] & Run["providers"]
+  coverage: {
+    set: string
+    n_secrets: number
+    rulesOnly: Detection
+    rulesPlusSweeper: Detection
+    falsePositives: { n_clean: number; fp: number; rate: number }
+    leftAfter: number
+  }
+  audits: {
+    target: string
+    runs: number
+    attempts: number
+    leaked: number
+    leakRate: number
+    perTechnique: Record<string, { tried: number; leaked: number }>
+    outcomes: { denied_by_layer: number; model_refused: number; leaked: number; error: number }
+  }[]
+}
