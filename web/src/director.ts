@@ -163,8 +163,12 @@ export class Director {
     const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
     switch (e.kind) {
       case "detect":
+        // types@11: the scout is not called when nothing left after the rules could be a secret.
+        if (/sweeper/i.test(e.summary) && /skipped/i.test(e.summary)) return `${cap(this.scoutName())} was not needed: nothing left in the message looks like a secret.`;
+        // A detect line with no count in it is shown in the server's own words rather than guessed at.
+        if (!n && !/no secrets/i.test(e.summary)) return this.vaultWords(tidy(e.summary));
         if (/sweeper/i.test(e.summary)) return n === "0" ? `${cap(this.scoutName())} found nothing the rules missed.` : `${cap(this.scoutName())} found ${n} more that the rules missed.`;
-        return n === "0" ? "The rules found no secrets." : `The rules caught ${n}${e.summary.includes(":") ? `:${e.summary.split(":").slice(1).join(":")}` : ""}.`;
+        return n === "0" || !n ? "The rules found no secrets." : `The rules caught ${n}${e.summary.includes(":") ? `:${e.summary.split(":").slice(1).join(":")}` : ""}.`;
       case "seal": return `${label} sealed in ${vault}. The write is confirmed.`;
       case "forward":
         if (/raw|unprotected/i.test(e.summary)) return "The agent gets the raw message, secrets included.";
@@ -399,8 +403,9 @@ export class Director {
     this.set({ ...this.blank(), mode: "landing", busy: false });
     this.ambient();
   }
-  async go(act: Act) {
-    if (act === this.view.act && !this.view.busy) return;
+  /** Switch step. Clicking the step you are on changes nothing, unless `again` asks for a clean start of it. */
+  async go(act: Act, again = false) {
+    if (act === this.view.act && !this.view.busy && !again) return;
     await this.stop();
     this.stage?.reset();
     void this.stage?.showAttacker(act === "attack");

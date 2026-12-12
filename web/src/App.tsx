@@ -479,7 +479,7 @@ function Dock({ view }: { view: View }) {
             {view.step === "scanned" && <button className="btn primary" onClick={() => void director.runProtected()} disabled={busy}>Approve and run</button>}
             {view.step === "ran" && view.runMode === "unprotected" && <button className="btn primary" onClick={() => void director.send(text)} disabled={busy || sample || !text}>Run it again, protected</button>}
             {(view.step === "scanned" || (view.step === "ran" && view.runMode === "protected")) && view.secrets.some((s) => s.state === "sealed") && <button className="btn" onClick={() => void director.runUnprotected()} disabled={busy}>Run it unprotected</button>}
-            {(view.step === "ran" || view.step === "scanned") && <button className="btn ghost" onClick={() => { setText(""); void director.go("say"); }} disabled={busy}>New message</button>}
+            {(view.step === "ran" || view.step === "scanned") && <button className="btn ghost" onClick={() => { setText(""); void director.go("say", true); }} disabled={busy}>New message</button>}
             {view.step === "ran" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See what the agent was sent</button>}
           </div>
         </>
