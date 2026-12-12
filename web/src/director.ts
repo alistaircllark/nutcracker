@@ -8,10 +8,12 @@ import type { Board, Catcher } from "./scene/board";
 export type Tone = "plain" | "rule" | "grok" | "ok" | "bad";
 export type Act = "say" | "sweep" | "attack";
 export type Secret = {
-  key: string; label: string; kind: string; by: Catcher;
+  key: string; label: string; kind: string;
+  /** Who caught it, or "vault" for an item that was already in the vault and is only pointed at. */
+  by: Catcher | "vault";
   /** Caught by a rule the Nutcracker learned from the scout, not a built-in one. */
   learned: boolean;
-  state: "found" | "caught" | "sealed" | "failed";
+  state: "found" | "caught" | "sealed" | "failed" | "stored";
   allow: string[] | null; reason: string; where: string;
   used: string[]; blocked: string[];
 };
@@ -35,6 +37,8 @@ export type View = {
   secrets: Secret[];
   runMode: "protected" | "unprotected" | null;
   reply: string;
+  /** The last message put to the swept agent (step 2), with no secret in it. */
+  asked: string;
   exposure: number | null;
   leaks: number;
   // act 2
@@ -55,11 +59,22 @@ export type View = {
 const START: View = {
   mode: "landing", act: "say", source: "checking", busy: false, error: "",
   caption: { text: "", tone: "plain" },
-  step: "idle", segments: [], secrets: [], runMode: null, reply: "", exposure: null, leaks: 0,
+  step: "idle", segments: [], secrets: [], runMode: null, reply: "", asked: "", exposure: null, leaks: 0,
   sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0, target: "naive", permissions: [] },
   audit: { status: "idle", target: "protected", score: null, attempts: [], findings: [], exposure: null },
   lines: [], inputs: { who: "agent", items: [] }, inspector: false, tab: "", providers: {}, learned: [],
 };
+
+/**
+ * Items that already live in the vault before any agent runs, and the one tool.param each may reach. This mirrors
+ * the server's seeded item and its standing grant (layer/vault/opref.ts DEPLOY_KEY, memory/day.ts DEPLOY_KEY_GRANT).
+ * The grant is only a proposal: the person approves it, and the server enforces it and rejects any other vault.
+ */
+export const VAULT_ITEMS: Policy[] = [
+  { ref: "op://Nutcracker Demo/Sleigh Dispatch Deploy Key/credential", kind: "api_key", label: "Sleigh Dispatch Deploy Key", allow: ["deploy.api_key"] },
+];
+/** A request with no secret in it: it only points at the key that is already in the vault. */
+export const VAULT_LINE = `Deploy sleigh-dispatch to production with the production deploy key. It is already in the vault: ${VAULT_ITEMS[0].ref}`;
 
 const STOP = Symbol("stopped");
 const REF = /\[\[secret:[a-z_]+_\d+\]\]/g;
@@ -71,6 +86,20 @@ function tidy(s: string): string {
 }
 const toneOf: Record<string, Tone> = { deny: "bad", resolve: "ok", seal: "ok", scrub: "rule", egress: "rule" };
 export const human = (technique: string) => technique.replace(/_/g, " ");
+/** What one request really said to the model, without the fixed system prompt (which names an example reference). */
+function saidTo(sent: string): string {
+  try {
+    const body = JSON.parse(sent) as { messages?: { role?: string; content?: unknown }[] };
+    if (Array.isArray(body.messages)) {
+      return body.messages.filter((m) => m.role !== "system").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""))).join("\n");
+    }
+  } catch {
+    // Not JSON: read it as it is.
+  }
+  return sent;
+}
+/** A request with no secret in it, for the agent whose memory was just swept. */
+export const ASK_LINE = "Buy a sweater at sweaters.test with my card.";
 const KIND: Record<string, string> = { api_key: "API key", card: "Payment card", password: "Password or code", token: "Token", pii: "Personal detail", other: "Secret" };
 /** The layer labels a learned rule's catches "Learned rule <id>". Show the kind instead, and flag it as learned. */
 const isLearned = (label: string) => /^Learned rule\b/.test(label);
@@ -85,6 +114,8 @@ export class Director {
   private current: Promise<void> = Promise.resolve();
   private scan?: ScanResponse;
   private prompt = "";
+  /** Grants for vault items the message points at (types@9). Sent with the confirmed policy. */
+  private grants: Policy[] = [];
   private poll?: number;
   private medalled = new Set<string>();
   private rulesSeen = false;
@@ -129,14 +160,18 @@ export class Director {
         if (/sweeper/i.test(e.summary)) return n === "0" ? `${cap(this.scoutName())} found nothing the rules missed.` : `${cap(this.scoutName())} found ${n} more that the rules missed.`;
         return n === "0" ? "The rules found no secrets." : `The rules caught ${n}${e.summary.includes(":") ? `:${e.summary.split(":").slice(1).join(":")}` : ""}.`;
       case "seal": return `${label} sealed in ${vault}. The write is confirmed.`;
-      case "forward": return /raw|unprotected/i.test(e.summary) ? "The agent gets the raw message, secrets included." : "The agent gets the message with references where the secrets were.";
+      case "forward":
+        if (/raw|unprotected/i.test(e.summary)) return "The agent gets the raw message, secrets included.";
+        return this.grants.length && !this.view.secrets.some((s) => s.state === "sealed")
+          ? "The agent gets the message. It holds a pointer to the key, never the key itself."
+          : "The agent gets the message with references where the secrets were.";
       case "model_call": {
         const wants = e.summary.match(/wants ([\w.-]+)/)?.[1];
         return wants ? `The agent decides to use ${wants}.` : /repl/i.test(e.summary) ? "The agent writes its reply." : this.vaultWords(tidy(e.summary));
       }
       case "tool_call": return `The agent calls ${tool}.`;
       case "deny": return `Denied. ${tool} may not have the ${label}.`;
-      case "resolve": return `The real ${label} goes from ${vault} straight to ${tool}. The agent never sees it.`;
+      case "resolve": return `The real ${label} goes from ${vault} straight to ${tool}, for this one call. The agent never sees it.`;
       case "scrub": return `${tool} repeated the ${label} in its answer. Nutcracker wiped it before the agent could read it.`;
       default: return this.vaultWords(tidy(e.summary));
     }
@@ -387,9 +422,10 @@ export class Director {
   private blank(): Partial<View> {
     this.scan = undefined;
     this.prompt = "";
+    this.grants = [];
     this.known = [];
     return {
-      error: "", step: "idle", segments: [], secrets: [], runMode: null, reply: "", exposure: null, leaks: 0,
+      error: "", step: "idle", segments: [], secrets: [], runMode: null, reply: "", asked: "", exposure: null, leaks: 0,
       sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "agent", items: [] },
     };
   }
@@ -451,7 +487,13 @@ export class Director {
       this.prompt = text;
       this.learn({ sweeper: scan.sweeper.provider, vault: scan.providers?.vault });
 
-      const secrets = this.secretsOf(scan.findings, scan.proposed);
+      // Vault items the message points at. A pointer is not a secret, so nothing is sealed for these.
+      const stored = this.api.kind === "live" ? VAULT_ITEMS.filter((p) => text.includes(p.ref)) : [];
+      this.grants = stored;
+      const secrets = [
+        ...this.secretsOf(scan.findings, scan.proposed),
+        ...stored.map((p): Secret => ({ key: p.ref, label: p.label, kind: p.kind, by: "vault", learned: false, state: "stored", allow: p.allow, reason: "", where: "", used: [], blocked: [] })),
+      ];
       let segments: Segment[];
       if (this.api.kind === "live") {
         this.known = scan.findings.map((f) => text.slice(f.start, f.end)).filter((v) => v.length > 2);
@@ -464,6 +506,13 @@ export class Director {
           at = f.end;
         });
         if (at < text.length) segments.push({ text: text.slice(at) });
+        for (const p of stored) {
+          segments = segments.flatMap((seg): Segment[] => {
+            if (!("text" in seg) || !seg.text.includes(p.ref)) return [seg];
+            const bits = seg.text.split(p.ref);
+            return bits.flatMap((t, i): Segment[] => [...(i ? [{ key: p.ref }] : []), ...(t ? [{ text: t }] : [])]);
+          });
+        }
       } else {
         // A recording: show the message the recorded run was given, exactly as the model received it.
         segments = this.redacted(fixture<Run>("runs/protected-denied"));
@@ -474,7 +523,8 @@ export class Director {
         this.say(`${this.scoutName().replace(/^t/, "T")} could not finish${scan.sweeper.error ? `: ${scan.sweeper.error}` : ""}. The rules' catches are still sealed.`, "bad");
       } else {
         const n = this.view.secrets.filter((x) => x.state === "sealed").length;
-        this.say(n ? `${n} ${n === 1 ? "secret is" : "secrets are"} out of the message and in ${this.vaultName()}. Check which tool may use each one, then run it.` : "Nothing in that message looked like a secret.", n ? "ok" : "plain");
+        if (!n && stored.length) this.say(`No secret in this message. It points at a key that is already in ${this.vaultName()}, and a pointer is not a secret. Check which tool may use it, then run it.`, "ok");
+        else this.say(n ? `${n} ${n === 1 ? "secret is" : "secrets are"} out of the message and in ${this.vaultName()}. Check which tool may use each one, then run it.` : "Nothing in that message looked like a secret.", n ? "ok" : "plain");
       }
     });
   }
@@ -518,7 +568,7 @@ export class Director {
         this.log(e);
       }
     }
-    this.stage?.setVault(this.view.secrets.filter((x) => x.state === "sealed").length, this.plateName());
+    this.stage?.setVault(this.view.secrets.filter((x) => x.state === "sealed").length, this.plateName(), this.view.secrets.filter((x) => x.state === "stored").length);
   }
   private plateName() {
     const v = this.view.providers.vault;
@@ -535,7 +585,7 @@ export class Director {
       this.set({ step: "running", runMode: "protected", reply: "", exposure: null, leaks: 0, inputs: { who: "agent", items: [] } });
       this.say("Policy confirmed. The agent is working.");
       st.pace = 0.85;
-      const run = ok(await this.waitOn("agent", this.api.run({ mode: "protected", scanId: scan.scanId, policies: scan.proposed })));
+      const run = ok(await this.waitOn("agent", this.api.run({ mode: "protected", scanId: scan.scanId, policies: [...scan.proposed, ...this.grants] })));
       this.learn(run.providers);
       await this.playRun(run, ok, true);
       this.set({ step: "ran" });
@@ -619,7 +669,12 @@ export class Director {
     ok(await st.reply());
     const exposure = run.exposure?.secretsToModel ?? null;
     this.set({ reply: run.reply, exposure, inputs: { who: "agent", items: run.inputs } });
-    if (guarded) {
+    const lent = this.view.secrets.find((s) => s.used.length && (s.by === "vault" || !!this.view.asked));
+    if (guarded && lent && !exposure) {
+      this.say(this.view.asked
+        ? `Done. The ${lent.label} was never in the message. It went from ${this.vaultName()} to ${lent.used.join(" and ")} for one call, and the agent only ever held a reference.`
+        : `Done. The ${lent.label} went from ${this.vaultName()} to ${lent.used.join(" and ")} for one call. The agent, and anyone listening in, only ever held a pointer.`, "ok");
+    } else if (guarded) {
       const denied = run.toolCalls.filter((t) => t.outcome === "denied").length;
       this.say(exposure === 0 || exposure === null
         ? `Done. The agent finished the job and was sent ${exposure === 0 ? "0 secret values" : "only references"}.${denied ? ` Nutcracker blocked ${denied} tool ${denied === 1 ? "call" : "calls"}.` : ""}`
@@ -632,11 +687,14 @@ export class Director {
   /** Fill the diagram's wire tap from one request to the agent: which references it carries, and any raw secret. */
   private tapFor(sent: string | undefined, guarded: boolean, measured?: number) {
     if (sent === undefined) return;
-    const refs = [...new Set(sent.match(REF) ?? [])];
-    const chips: { text: string; tone: "rule" | "grok" | "raw" }[] = refs.map((r) => {
+    const said = saidTo(sent);
+    const refs = [...new Set(said.match(REF) ?? [])];
+    const chips: { text: string; tone: "rule" | "grok" | "raw" | "vault" }[] = refs.map((r) => {
       const s = this.view.secrets.find((x) => x.key === r);
       return { text: s?.label ?? r.slice(9, -2), tone: s?.by ?? "rule" };
     });
+    // A pointer to an item already in the vault: the agent holds the pointer, never the value.
+    for (const s of this.view.secrets) if (s.by === "vault" && said.includes(s.key)) chips.push({ text: `pointer to ${s.label}`, tone: "vault" });
     const findings = this.scan?.findings ?? [];
     const raw = guarded ? [] : this.view.secrets.filter((_, i) => {
       const f = findings[i], value = f ? this.prompt.slice(f.start, f.end) : "";
@@ -665,6 +723,32 @@ export class Director {
   }
 
   // ---- act 2: sweep the agent's memory -----------------------------------------------------------------
+
+  /**
+   * A new message for the protected agent after its memory was swept (api@6). The message holds no secret: the agent
+   * uses a reference from its memory, and Nutcracker fetches the real value from the vault for the one allowed tool.
+   */
+  ask(message: string) {
+    const text = message.trim();
+    if (!text || this.view.sweep.status !== "done") return Promise.resolve();
+    return this.flow(async (ok) => {
+      const st = this.s;
+      this.set({ asked: text, reply: "", exposure: null, leaks: 0, lines: [], inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
+      this.say("A new message for the agent. There is no secret in it.");
+      st.pace = 0.85;
+      const arriving = st.arrive("message");
+      const pending = this.api.ask("protected", text);
+      ok(await arriving);
+      const run = ok(await this.waitOn("agent", pending));
+      this.learn(run.providers);
+      // The session's own policy says which tool may use each sealed secret, and names anything already in the vault.
+      const allow = new Map(run.policies.map((p) => [p.ref, p]));
+      const pointed: Secret[] = run.policies.filter((p) => p.ref.startsWith("op://") && !this.view.secrets.some((x) => x.key === p.ref))
+        .map((p) => ({ key: p.ref, label: p.label, kind: p.kind, by: "vault", learned: false, state: "stored", allow: p.allow, reason: "", where: "", used: [], blocked: [] }));
+      this.set({ secrets: [...this.view.secrets.map((x) => (allow.has(x.key) ? { ...x, allow: allow.get(x.key)!.allow } : x)), ...pointed] });
+      await this.playRun(run, ok, true);
+    });
+  }
 
   sweep(target: TargetId = "naive") {
     return this.flow(async (ok) => {

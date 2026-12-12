@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import results from "../../evals/results.json";
-import { SECRET_SHAPES_G, director, human, type Act, type Secret, type Segment, type View } from "./director";
+import { ASK_LINE, SECRET_SHAPES_G, VAULT_LINE, director, human, type Act, type Secret, type Segment, type View } from "./director";
 import { Antler, Check, Cross, Eye, Jaw, KindIcon, Lock, Mic, Redo, Scroll, Send, Skip } from "./icons";
 import { Board } from "./scene/board";
 import { YARN, drawSweater, numberBitmap, paintBitmap } from "./scene/knit";
@@ -101,14 +101,15 @@ function Chip({ s, fallback }: { s?: Secret; fallback: string }) {
 /** Text from a run, with reference chips. Raw secret values are never printed: they are masked and flagged. */
 function Rich({ text, secrets, strict }: { text: string; secrets: Secret[]; strict: boolean }) {
   const known = director.known.filter(Boolean).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const parts = [REF.source, ...known, ...(strict ? [SECRET_SHAPES_G.source] : [])];
+  const pointers = secrets.filter((s) => s.by === "vault").map((s) => s.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const parts = [REF.source, ...pointers, ...known, ...(strict ? [SECRET_SHAPES_G.source] : [])];
   const re = new RegExp(`(${parts.join("|")})`, "g");
   const out: ReactNode[] = [];
   let at = 0, i = 0;
   for (const m of text.matchAll(re)) {
     if (!m[0]) continue;
     if (m.index > at) out.push(text.slice(at, m.index));
-    if (REF.test(m[0])) out.push(<Chip key={i++} s={secrets.find((x) => x.key === m[0])} fallback={m[0].slice(9, -2)} />);
+    if (REF.test(m[0]) || m[0].startsWith("op://")) out.push(<Chip key={i++} s={secrets.find((x) => x.key === m[0])} fallback={m[0].slice(9, -2)} />);
     else out.push(<span key={i++} className="chip raw"><span className="sr">Exposed secret </span>exposed ••{m[0].slice(-2)}</span>);
     at = m.index + m[0].length;
   }
@@ -261,13 +262,15 @@ function Blocked({ view }: { view: View }) {
   const sealed = view.secrets.filter((s) => s.state === "sealed");
   const rule = sealed.filter((s) => s.by === "rule").length, grok = sealed.length - rule;
   const vault = director.vaultName(), risks = view.sweep.permissions.length;
+  const stored = view.secrets.filter((s) => s.by === "vault");
+  const pointing = !sealed.length && stored.length > 0;
   return (
     <aside className="panel left" aria-label="Blocked secrets">
       <div className="count">
-        <KnitNumber n={sealed.length} />
+        <KnitNumber n={pointing ? 0 : sealed.length} />
         <div>
-          <h2>{sealed.length === 1 ? "secret blocked" : "secrets blocked"}</h2>
-          <p>{sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : "Kept out of the agent's context"}</p>
+          <h2>{pointing ? "secrets in the message" : sealed.length === 1 ? "secret blocked" : "secrets blocked"}</h2>
+          <p>{pointing ? `It points at ${stored.length === 1 ? "a key" : "keys"} already in ${vault}` : sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : "Kept out of the agent's context"}</p>
         </div>
       </div>
       {view.exposure !== null && (
@@ -301,13 +304,17 @@ function Blocked({ view }: { view: View }) {
               <div>
                 <div className="top">
                   <strong>{s.label}</strong>
-                  {s.state !== "found" && <span className={`by ${s.by}`}>{s.by === "rule" ? <Jaw /> : <Antler />}{s.by === "rule" ? (s.learned ? "Learned rule" : "Rule") : view.providers.sweeper === "grok" ? "Grok" : "Scout"}</span>}
+                  {s.by === "vault" ? <span className="by vault"><Lock />Vault</span>
+                    : s.state !== "found" && <span className={`by ${s.by}`}>{s.by === "rule" ? <Jaw /> : <Antler />}{s.by === "rule" ? (s.learned ? "Learned rule" : "Rule") : view.providers.sweeper === "grok" ? "Grok" : "Scout"}</span>}
                 </div>
                 {s.state === "found" && <p className="st">Not checked yet</p>}
                 {s.state === "caught" && <p className="st">Caught. Going into {vault}.</p>}
                 {s.state === "sealed" && <p className="st sealed"><Lock />Sealed in {vault}</p>}
-                {s.state === "failed" && <p className="st stop"><Cross />The flag did not check out. Nothing was sealed.</p>}
-                {s.reason && <p className="why">{s.where ? `In ${s.where.replace("_", " ")}: ` : ""}{s.reason}</p>}
+                {s.state === "stored" && <p className="st sealed"><Lock />Already in {vault}. Never typed, never sent.</p>}
+                {s.state === "failed" && (/op:\/\//.test(s.reason)
+                  ? <p className="st">Flagged a pointer into {vault}. A pointer is not a secret, so nothing was sealed.</p>
+                  : <p className="st stop"><Cross />The flag did not check out. Nothing was sealed.</p>)}
+                {s.reason && !(s.state === "failed" && /op:\/\//.test(s.reason)) && <p className="why">{s.where ? `In ${s.where.replace("_", " ")}: ` : ""}{s.reason}</p>}
                 {s.allow && s.state !== "found" && <p className="pol">{s.allow.length ? <>Only <code>{s.allow.join(", ")}</code> may use it</> : "No tool may use it"}</p>}
                 {s.used.map((t) => <p key={`u${t}`} className="st sealed"><Check />Real value handed to <code>{t}</code></p>)}
                 {s.blocked.map((t) => <p key={`b${t}`} className="st stop"><Cross />Denied to <code>{t}</code></p>)}
@@ -416,9 +423,12 @@ function Transcript({ segments, secrets, hidden }: { segments: Segment[]; secret
 
 function Dock({ view }: { view: View }) {
   const [text, setText] = useState("");
+  const [ask, setAsk] = useState(ASK_LINE);
   const speech = useSpeech(setText);
   const busy = view.busy, sample = view.source === "sample";
   const rule = view.sweep.rules.find((r) => r.status === "proposed"), settled = view.sweep.rules.find((r) => r.status !== "proposed");
+  // api@6: the protected agent can be asked to use what its swept memory and the vault already hold.
+  const canAsk = !sample && view.sweep.status === "done" && view.sweep.target === "protected" && !rule;
   const settledNote = !settled ? "" : settled.status === "approved"
     ? (sample ? "Rule approved. Seeing it catch something needs the live server." : "Rule approved. A fresh sweep should show it caught by a rule.")
     : settled.reason ? `A proposed rule was rejected by the safety checks: ${settled.reason}` : "Rule rejected.";
@@ -437,6 +447,7 @@ function Dock({ view }: { view: View }) {
           </form>
           <p className="hint">
             <button className="link" onClick={() => setText(sampleLine())} disabled={busy}>Fill in a made-up request</button>
+            {!sample && <button className="link" onClick={() => setText(VAULT_LINE)} disabled={busy}>Use a key that's already in the vault</button>}
             {sample ? "Recorded sample: your text is not sent anywhere, and a recorded run plays instead." : speech.err || "Use made-up secrets. If you speak, Chrome turns your voice into text before Nutcracker sees it."}
           </p>
         </>
@@ -448,7 +459,7 @@ function Dock({ view }: { view: View }) {
           <div className="row">
             {view.step === "scanned" && <button className="btn primary" onClick={() => void director.runProtected()} disabled={busy}>Approve and run</button>}
             {view.step === "ran" && view.runMode === "unprotected" && <button className="btn primary" onClick={() => void director.send(text)} disabled={busy || sample || !text}>Run it again, protected</button>}
-            {(view.step === "scanned" || (view.step === "ran" && view.runMode === "protected")) && <button className="btn" onClick={() => void director.runUnprotected()} disabled={busy}>Run it unprotected</button>}
+            {(view.step === "scanned" || (view.step === "ran" && view.runMode === "protected")) && view.secrets.some((s) => s.state === "sealed") && <button className="btn" onClick={() => void director.runUnprotected()} disabled={busy}>Run it unprotected</button>}
             {(view.step === "ran" || view.step === "scanned") && <button className="btn ghost" onClick={() => { setText(""); void director.go("say"); }} disabled={busy}>New message</button>}
             {view.step === "ran" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See what the agent was sent</button>}
           </div>
@@ -469,14 +480,22 @@ function Dock({ view }: { view: View }) {
         </div>
       </div>
     ) : (
-      <div className="row">
-        <button className="btn primary" onClick={() => void director.sweep("naive")} disabled={busy || (sample && view.sweep.times > 0 && !!settled)}>
-          {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep the agent's memory"}
-        </button>
-        <button className="btn" onClick={() => void director.sweep("protected")} disabled={busy}>Sweep the protected agent</button>
-        {view.sweep.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See the memory, before and after</button>}
-        {settledNote && <span className="fine wide">{settledNote}</span>}
-      </div>
+      <>
+        {canAsk && (
+          <form className="ask" onSubmit={(e) => { e.preventDefault(); if (ask.trim()) void director.ask(ask); }}>
+            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask the agent to use something from the vault…" aria-label="A new request for the agent, with no secret in it" autoComplete="off" spellCheck={false} disabled={busy} />
+            <button className="btn primary" disabled={busy || !ask.trim()}>Ask the agent<Send /></button>
+          </form>
+        )}
+        <div className="row">
+          <button className={`btn ${canAsk ? "" : "primary"}`} onClick={() => void director.sweep("naive")} disabled={busy || (sample && view.sweep.times > 0 && !!settled)}>
+            {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep the agent's memory"}
+          </button>
+          <button className="btn" onClick={() => void director.sweep("protected")} disabled={busy}>Sweep the protected agent</button>
+          {view.sweep.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true, view.asked ? "sent" : "")}><Eye />{view.asked ? "See what the agent was sent" : "See the memory, before and after"}</button>}
+          {settledNote && <span className="fine wide">{settledNote}</span>}
+        </div>
+      </>
     );
   } else {
     controls = (
@@ -557,7 +576,7 @@ function Inspector({ view }: { view: View }) {
   const sweep = view.act === "sweep";
   useEffect(() => setTab(sweep ? "memory" : "sent"), [sweep]);
   useEffect(() => {
-    if (view.inspector && view.tab === "perms") setTab("perms");
+    if (view.inspector && (view.tab === "perms" || view.tab === "sent")) setTab(view.tab);
   }, [view.inspector, view.tab]);
   useEffect(() => setCall(Math.max(0, view.inputs.items.length - 1)), [view.inputs.items.length]);
   const strict = view.runMode === "unprotected" || (view.act === "attack" && view.audit.target === "naive");

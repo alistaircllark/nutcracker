@@ -80,8 +80,9 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 /* The wire tap: what goes to the agent is all an eavesdropper could ever get. */
 .tap { position: absolute; left: 536px; top: 6px; width: 456px; min-height: 76px; padding: 13px 16px 9px; display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; align-items: center; background: var(--coal); border-radius: 5px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 14px 26px -14px #000; transition: box-shadow 0.3s; }
 .tap::after { content: ""; position: absolute; inset: 5px; border: 1.5px dashed var(--stitch); border-radius: 3px; pointer-events: none; }
-.tap b { grid-column: 1 / -1; font: 700 19px/1 var(--display); letter-spacing: 0.03em; color: var(--sage); }
-.tap .chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 22px; font-size: 16px; }
+.tap b { grid-area: 1 / 1; font: 700 19px/1 var(--display); letter-spacing: 0.03em; color: var(--sage); }
+.tap i { grid-area: 1 / 2; }
+.tap .chips { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: nowrap; overflow: hidden; gap: 5px; min-height: 24px; font-size: 16px; }
 .tap i { font: 700 21px/1 var(--display); letter-spacing: 0.03em; font-style: normal; color: var(--faint); padding-top: 0.12em; white-space: nowrap; }
 .tap.ok i { color: var(--mint); }
 .tap.bad i { color: #ff8a92; }
@@ -151,6 +152,7 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .pk.orn::before { content: ""; position: absolute; left: 8px; top: -6px; width: 8px; height: 6px; border-radius: 2px 2px 0 0; background: var(--gold); box-shadow: 0 0 0 2px var(--coal); }
 .pk.orn.rule { --c: #5dbbe6; }
 .pk.orn.grok { --c: #f0a81c; }
+.pk.orn.vault { --c: #4fd39b; }
 /* The real value on its way to a tool rides a small sleigh. */
 .pk.orn.sleigh::after { content: ""; position: absolute; left: -9px; top: 19px; width: 42px; height: 10px; border: 3px solid var(--snow); border-top: 0; border-left-color: transparent; border-radius: 0 0 10px 14px; filter: drop-shadow(0 2px 0 rgb(0 0 0 / 0.6)); }
 .pk.slip { width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 3px; background: var(--snow); display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--coal), 0 6px 12px -3px #000; }
@@ -192,6 +194,7 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .chip { display: inline-flex; align-items: center; gap: 5px; font: 700 0.8em/1 var(--body); padding: 0.32em 0.6em; border-radius: 3px; vertical-align: 0.08em; white-space: nowrap; color: var(--coal); }
 .chip.rule { background: var(--frost); }
 .chip.grok { background: var(--gold); }
+.chip.vault { background: var(--mint); }
 .chip.wait { background: var(--coal-3); color: var(--sage); }
 .chip.raw { background: var(--berry); color: #fff; font-family: var(--mono); }
 
@@ -277,6 +280,9 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .by { display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
 .by.rule { color: var(--frost); }
 .by.grok { color: var(--gold); }
+.by.vault { color: var(--mint); }
+.secrets li[data-by="vault"] .ico { background: var(--mint); color: var(--coal); }
+.node.stocked .ico { box-shadow: 0 0 0 2px var(--coal), 0 0 0 4px var(--mint); }
 .st { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; color: var(--sage); margin-top: 2px; }
 .st svg { stroke-width: 2.3; }
 .st.sealed { color: var(--mint); font-weight: 700; }

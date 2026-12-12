@@ -23,6 +23,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   try {
     data = await res.json();
   } catch {
+    // A plain 404 is a route this server does not have yet, not a server that is down.
+    if (res.status === 404) throw new ApiError("http", "This server does not have that route yet. Pull the latest main and restart it.");
     // Vite answers with a non-JSON error page when nothing is listening on :8787.
     throw new ApiError("offline", OFFLINE);
   }
@@ -42,6 +44,8 @@ export type Api = {
   scan(prompt: string): Promise<ScanResponse>;
   run(req: RunRequest): Promise<Run>;
   getRun(id: string): Promise<Run | undefined>;
+  /** api@6: a new message for a built-in agent, answered with what its memory and the vault already hold. */
+  ask(target: TargetId, message: string): Promise<Run>;
   startSweep(target: TargetId): Promise<string>;
   getSweep(id: string): Promise<SweepReport>;
   decideRule(id: string, action: "approve" | "reject"): Promise<Rule>;
@@ -60,6 +64,7 @@ export const live: Api = {
   scan: (prompt) => call("/api/scan", { prompt }),
   run: (req) => call("/api/run", req),
   getRun: (id) => call<Run>(`/api/runs/${encodeURIComponent(id)}`).catch(() => undefined),
+  ask: (target, message) => call("/api/agent", { target, message }),
   startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target })).sweepId,
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
   decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
@@ -112,6 +117,9 @@ export const sample: Api = {
   },
   async getRun() {
     return undefined;
+  },
+  async ask() {
+    throw new ApiError("http", "Asking the agent needs the live server. This is a recording.");
   },
   async startSweep(target) {
     return target;

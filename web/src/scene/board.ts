@@ -65,6 +65,7 @@ export class Board {
   private desk: P = PORT.layerIn;
   private guard = true;
   private sealed = 0;
+  private stored = 0;
 
   /** 1 = normal. Audits run faster. */
   pace = 1;
@@ -165,7 +166,7 @@ export class Board {
     label("real value, only to the allowed tool, only for that call", [652, 578], "mint");
     // The wire tap: exactly what goes to the agent, which is also all an eavesdropper could ever get.
     const tap = (this.tapEl = el("div", "tap", this.canvas));
-    el("b", "", tap).textContent = "What the agent, and anyone listening in, receives";
+    el("b", "", tap).textContent = "What the agent, or anyone listening in, gets";
     el("span", "chips", tap);
     el("i", "", tap);
     this.tap([], null);
@@ -412,22 +413,27 @@ export class Board {
     if (name) n.querySelector("b")!.textContent = name;
   }
   /** How many secrets the vault holds, and what the vault really is right now. */
-  setVault(count: number, name: string) {
+  setVault(count: number, name: string, stored = this.stored) {
     this.sealed = count;
-    this.setRole("vault", count ? `${count} sealed` : "nothing sealed", name);
+    this.stored = stored;
+    const held = stored ? `${stored} already inside` : "";
+    this.setRole("vault", count ? `${count} sealed${held ? `, ${held}` : ""}` : held || "nothing sealed", name);
+    this.nodes.vault?.classList.toggle("stocked", stored > 0);
   }
   get sealedCount() {
     return this.sealed;
   }
 
   /** Fill the wire tap: the references (or exposed secrets) in what was just sent to the agent. */
-  tap(chips: { text: string; tone: "rule" | "grok" | "raw" }[], exposed: number | null) {
+  tap(chips: { text: string; tone: "rule" | "grok" | "raw" | "vault" }[], exposed: number | null) {
     const box = this.tapEl.querySelector(".chips")!, verdict = this.tapEl.querySelector("i")!;
-    box.replaceChildren(...chips.slice(0, 6).map((c) => {
+    const shown = chips.length > 4 ? chips.slice(0, 3) : chips;
+    box.replaceChildren(...shown.map((c) => {
       const chip = el("span", `chip ${c.tone}`);
       chip.textContent = c.text;
       return chip;
     }));
+    if (chips.length > shown.length) el("span", "chip wait", box).textContent = `+${chips.length - shown.length} more`;
     this.tapEl.classList.toggle("bad", !!exposed);
     this.tapEl.classList.toggle("ok", exposed === 0);
     verdict.textContent = exposed === null ? "nothing sent yet" : exposed ? `${exposed} secret ${exposed === 1 ? "value" : "values"} in plain text` : "0 secret values";
@@ -575,7 +581,7 @@ export class Board {
   }
 
   /** The real value goes from the vault straight to the tool. It never passes the agent. */
-  async resolve(tool: string, by: Catcher = "rule") {
+  async resolve(tool: string, by: Catcher | "vault" = "rule") {
     this.flash(this.nodes.vault, "is-active", 600);
     const o = this.packet(`orn ${by} sleigh`, [518, 530]);
     await this.wait(140);
@@ -713,6 +719,8 @@ export class Board {
     this.canvas.classList.remove("unguarded");
     this.guard = true;
     this.sealed = 0;
+    this.stored = 0;
+    this.nodes.vault.classList.remove("stocked");
     this.nodes.vault.querySelector("i")!.textContent = "nothing sealed";
     this.setRole("layer", "fixed rules, no AI");
     if (all) {
