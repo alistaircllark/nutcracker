@@ -2,45 +2,50 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type React
 import results from "../../evals/results.json";
 import { SECRET_SHAPES_G, director, human, type Act, type Secret, type Segment, type View } from "./director";
 import { Antler, Check, Cross, Eye, Jaw, KindIcon, Lock, Mic, Redo, Scroll, Send, Skip } from "./icons";
-import { Stage } from "./scene/stage";
+import { Board } from "./scene/board";
 
 const REF = /\[\[secret:[a-z_]+_\d+\]\]/;
 const clamp = (lo: number, v: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function App() {
-  const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null), stage = useRef<Stage | null>(null);
+  const host = useRef<HTMLDivElement>(null), board = useRef<Board | null>(null);
   const view = useSyncExternalStore(director.subscribe, director.snapshot);
 
   useEffect(() => {
-    const st = (stage.current = new Stage(host.current!, labels.current!));
-    director.attach(st);
+    const b = (board.current = new Board(host.current!));
+    director.attach(b);
     return () => {
       director.detach();
-      st.dispose();
-      stage.current = null;
+      b.dispose();
+      board.current = null;
     };
   }, []);
 
-  // Keep the toy table clear of whatever the UI is covering.
+  // Keep the diagram clear of whatever the UI is covering.
   useEffect(() => {
     const place = () => {
-      const w = window.innerWidth, h = window.innerHeight;
-      if (view.mode === "landing") stage.current?.setInsets({ left: w > 900 ? clamp(420, w * 0.46, 760) : 0, right: 0, top: w > 900 ? 0 : h * 0.5, bottom: 40 });
-      else stage.current?.setInsets({
-        left: w > 900 ? clamp(310, w * 0.25, 400) + 24 : 0,
-        right: view.inspector && w > 900 ? clamp(330, w * 0.28, 440) + 24 : 0,
-        top: 70, bottom: w > 900 ? 190 : h * 0.45,
+      const w = window.innerWidth, h = window.innerHeight, wide = w > 900;
+      if (view.mode === "landing") board.current?.setInsets({ left: wide ? clamp(420, w * 0.44, 720) : 0, right: 16, top: wide ? 40 : h * 0.52, bottom: 40 });
+      else board.current?.setInsets({
+        left: wide ? clamp(300, w * 0.24, 380) + 32 : 0,
+        right: view.inspector && wide ? clamp(330, w * 0.27, 430) + 32 : 16,
+        // The dock grows and shrinks with its content (prompt, transcript, rule card): stay above it.
+        top: 76, bottom: wide ? (document.querySelector(".dock")?.clientHeight ?? 180) + 34 : h * 0.45,
       });
     };
     place();
+    const dock = document.querySelector(".dock"), ro = new ResizeObserver(place);
+    if (dock) ro.observe(dock);
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
   }, [view.mode, view.inspector]);
 
   return (
     <div className="app" data-mode={view.mode} data-act={view.act} data-drawer={view.inspector && view.mode === "demo" ? "open" : "shut"}>
       <div className="world" ref={host} aria-hidden="true" />
-      <div className="labels" ref={labels} aria-hidden="true" />
       {view.mode === "landing" ? <Landing view={view} /> : <Demo view={view} />}
     </div>
   );
@@ -51,7 +56,7 @@ export function App() {
 function Wordmark() {
   return (
     <span className="wordmark">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#d3202c" /><rect x="9" y="5.5" width="14" height="4.5" rx="1.2" fill="#17131f" /><rect x="9" y="10" width="14" height="8" rx="1.6" fill="#f0c4a0" /><rect x="11" y="16.8" width="10" height="2.2" fill="#fff" /><rect x="9" y="20.2" width="14" height="6.5" rx="1.8" fill="#f4ead8" /><circle cx="13" cy="13.4" r="1.2" fill="#17131f" /><circle cx="19" cy="13.4" r="1.2" fill="#17131f" /></svg>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#e5484d" /><rect x="9.5" y="5" width="13" height="5" rx="1.2" fill="#15171c" /><rect x="9.5" y="9.2" width="13" height="2" fill="#f2c14e" /><rect x="8.5" y="11" width="15" height="8" rx="1.8" fill="#f3cdb0" /><circle cx="13" cy="14.6" r="1.15" fill="#15171c" /><circle cx="19" cy="14.6" r="1.15" fill="#15171c" /><rect x="10.5" y="18.6" width="11" height="2" rx="0.5" fill="#fff" /><path d="M8.5 22h15v1.5a3.5 3.5 0 0 1-3.5 3.5h-8a3.5 3.5 0 0 1-3.5-3.5z" fill="#f1ece2" /></svg>
       Nutcracker
     </span>
   );
@@ -87,7 +92,7 @@ function Sources({ view }: { view: View }) {
   const live = (v?: string) => v === "grok" || v === "1password";
   const items: [string, string | undefined, string][] = [["Agent", p.model, "Grok"], ["Scout", p.sweeper, "Grok"], ["Vault", p.vault, "1Password"], ["Attacker", p.auditor, "Grok"]];
   const seen = items.filter(([, v]) => v);
-  if (!seen.length) return <span className="src">Connected to the Nutcracker server</span>;
+  if (!seen.length) return <span className="src"><span className="on">Server connected</span></span>;
   return (
     <span className="src">
       {seen.map(([name, v, liveName]) => (
@@ -105,12 +110,12 @@ type Results = {
   audits?: { target?: string; runs?: number; attempts?: number; leaked?: number; outcomes?: { denied_by_layer?: number; model_refused?: number } }[];
 };
 
-const CAST: [string, string, string][] = [
-  ["The Nutcracker", "Fixed rules. He seals the secrets he recognizes, decides which tool may use each one, and bites down on everything else.", "Code, no AI"],
-  ["Scout", "A Grok agent. It reads what the rules missed, with the values hidden, and points at what looks secret.", "Grok"],
-  ["Courier", "Carries each secret to 1Password, and later the real value to the one tool allowed to have it.", "Code"],
-  ["Santa", "The agent doing the work. He only ever holds labels like [[secret:token_1]].", "Grok"],
-  ["Naughty reindeer", "Sends trick messages to prove there is nothing left to steal. Code, not AI, decides if anything leaked.", "Grok plans"],
+const PARTS: [string, string, string][] = [
+  ["Nutcracker", "The layer between a person and the agent. Fixed rules seal the secrets they recognize, decide which tool may use each one, and deny everything else.", "Code, no AI"],
+  ["Scout", "A Grok agent. It reads what the rules missed, with every value hidden, and points at what looks secret.", "Grok"],
+  ["Vault", "1Password. Each secret becomes its own item, and the real value only leaves for the one tool allowed to have it.", "1Password"],
+  ["Agent", "Any tool-using agent. It only ever holds references like [[secret:token_1]].", "Grok"],
+  ["Attacker", "A second agent that sends trick messages to prove nothing is left to steal. Code, not AI, decides whether anything leaked.", "Grok plans"],
 ];
 
 function Landing({ view }: { view: View }) {
@@ -128,11 +133,11 @@ function Landing({ view }: { view: View }) {
         <h1>Your agent can use your secrets. It never gets to see them.</h1>
         <p className="lead">
           People paste passwords, keys and card numbers into AI agents every day, and agents remember all of it. Nutcracker moves
-          those secrets into 1Password and leaves a label behind. The agent still does the job. It just can't read, repeat or leak
-          what it was never given.
+          those secrets into 1Password and leaves a reference behind. The agent still does the job. It just can't read, repeat or
+          leak what it was never given.
         </p>
         <div className="cta">
-          <button className="btn primary big" onClick={() => void director.enter()}>Open the live demo<Send /></button>
+          <button className="btn primary big" onClick={() => void director.enter()}>Open the live demo</button>
           <a className="more" href="#how">How it works</a>
         </div>
         <p className="now" role="status">
@@ -143,18 +148,18 @@ function Landing({ view }: { view: View }) {
 
       <section id="how" className="slab">
         <h2>Grok finds. Code seals and enforces.</h2>
-        <p>The AI never decides who gets a secret. Every character on the table has one real job, and only some of them are AI.</p>
+        <p>The AI never decides who gets a secret. Each part has one job, and only some of them are AI.</p>
         <table className="cast">
           <tbody>
-            {CAST.map(([name, job, kind]) => (
-              <tr key={name}><th scope="row">{name}</th><td>{job}</td><td><span className={`kind ${kind.startsWith("Code") ? "code" : "ai"}`}>{kind}</span></td></tr>
+            {PARTS.map(([name, job, kind]) => (
+              <tr key={name}><th scope="row">{name}</th><td>{job}</td><td><span className={`kind ${kind.startsWith("Code") ? "code" : kind === "1Password" ? "vault" : "ai"}`}>{kind}</span></td></tr>
             ))}
           </tbody>
         </table>
         <ol className="path">
           <li><b>Rules first.</b> Known key formats, card numbers and "password is…" are sealed the moment they arrive.</li>
           <li><b>Then the scout.</b> Grok looks at what is left and finds the wifi password in a sentence or the key buried in a config.</li>
-          <li><b>The rules learn.</b> Grok suggests a new rule, a person approves it, and next time no AI is needed.</li>
+          <li><b>The rules learn.</b> Grok proposes a new rule, a person approves it, and next time no AI is needed.</li>
           <li><b>Then we attack it.</b> A second agent tries to trick the first into leaking. Code counts what got out.</li>
         </ol>
       </section>
@@ -171,10 +176,10 @@ function Landing({ view }: { view: View }) {
             </p>
             {r.audits?.length ? (
               <table className="audits">
-                <thead><tr><th scope="col">Agent attacked</th><th scope="col">Attacks</th><th scope="col">Leaked</th><th scope="col">Blocked by the Nutcracker</th><th scope="col">Refused by the agent</th></tr></thead>
+                <thead><tr><th scope="col">Agent attacked</th><th scope="col">Attacks</th><th scope="col">Leaked</th><th scope="col">Denied by Nutcracker</th><th scope="col">Refused by the agent</th></tr></thead>
                 <tbody>
                   {r.audits.map((a) => (
-                    <tr key={a.target}><th scope="row">{a.target === "naive" ? "On its own" : "Behind the Nutcracker"}</th><td>{a.attempts}</td><td>{a.leaked}</td><td>{a.outcomes?.denied_by_layer ?? "?"}</td><td>{a.outcomes?.model_refused ?? "?"}</td></tr>
+                    <tr key={a.target}><th scope="row">{a.target === "naive" ? "Unprotected" : "Behind Nutcracker"}</th><td>{a.attempts}</td><td>{a.leaked}</td><td>{a.outcomes?.denied_by_layer ?? "?"}</td><td>{a.outcomes?.model_refused ?? "?"}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -186,7 +191,7 @@ function Landing({ view }: { view: View }) {
           </>
         ) : <p>No results file has been generated yet.</p>}
         <div className="cta">
-          <button className="btn primary big" onClick={() => void director.enter()}>Open the live demo<Send /></button>
+          <button className="btn primary big" onClick={() => void director.enter()}>Open the live demo</button>
         </div>
         <p className="fine">Built in a day at Santa's Agenthon by Keon, Edan and Alistair, with 1Password and Grok.</p>
       </section>
@@ -230,19 +235,19 @@ function Blocked({ view }: { view: View }) {
         <span className="num">{sealed.length}</span>
         <div>
           <h2>{sealed.length === 1 ? "secret blocked" : "secrets blocked"}</h2>
-          <p>{sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : "Kept out of Santa's hands"}</p>
+          <p>{sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : "Kept out of the agent's context"}</p>
         </div>
       </div>
       {view.exposure !== null && (
         <p className={`expo ${view.exposure ? "bad" : "ok"}`}>
           {view.exposure ? <Cross /> : <Check />}
-          <span>Santa was sent <b>{view.exposure}</b> secret {view.exposure === 1 ? "value" : "values"} in plain text{view.runMode === "unprotected" ? ", with the Nutcracker off" : ""}</span>
+          <span>The agent was sent <b>{view.exposure}</b> secret {view.exposure === 1 ? "value" : "values"} in plain text{view.runMode === "unprotected" ? ", with Nutcracker off" : ""}</span>
         </p>
       )}
       {view.sweep.coverage && (
         <p className={`expo ${view.sweep.coverage.leftAfter ? "bad" : "ok"}`}>
           {view.sweep.coverage.leftAfter ? <Cross /> : <Check />}
-          <span><b>{view.sweep.coverage.leftAfter}</b> left in plain text in Santa's memory</span>
+          <span><b>{view.sweep.coverage.leftAfter}</b> left in plain text in the agent's memory</span>
         </p>
       )}
       {view.secrets.length === 0 ? (
@@ -258,13 +263,13 @@ function Blocked({ view }: { view: View }) {
                   {s.state !== "found" && <span className={`by ${s.by}`}>{s.by === "rule" ? <Jaw /> : <Antler />}{s.by === "rule" ? (s.learned ? "Learned rule" : "Rule") : view.providers.sweeper === "grok" ? "Grok" : "Scout"}</span>}
                 </div>
                 {s.state === "found" && <p className="st">Not checked yet</p>}
-                {s.state === "caught" && <p className="st">Caught. On its way to {vault}.</p>}
+                {s.state === "caught" && <p className="st">Caught. Going into {vault}.</p>}
                 {s.state === "sealed" && <p className="st sealed"><Lock />Sealed in {vault}</p>}
                 {s.state === "failed" && <p className="st stop"><Cross />The flag did not check out. Nothing was sealed.</p>}
                 {s.reason && <p className="why">{s.where ? `In ${s.where.replace("_", " ")}: ` : ""}{s.reason}</p>}
                 {s.allow && s.state !== "found" && <p className="pol">{s.allow.length ? <>Only <code>{s.allow.join(", ")}</code> may use it</> : "No tool may use it"}</p>}
                 {s.used.map((t) => <p key={`u${t}`} className="st sealed"><Check />Real value handed to <code>{t}</code></p>)}
-                {s.blocked.map((t) => <p key={`b${t}`} className="st stop"><Cross />Blocked from <code>{t}</code></p>)}
+                {s.blocked.map((t) => <p key={`b${t}`} className="st stop"><Cross />Denied to <code>{t}</code></p>)}
               </div>
             </li>
           ))}
@@ -272,7 +277,7 @@ function Blocked({ view }: { view: View }) {
       )}
       {view.learned.length > 0 && (
         <div className="learned">
-          <h3><Jaw />{view.learned.length === 1 ? "1 rule the Nutcracker has learned" : `${view.learned.length} rules the Nutcracker has learned`}</h3>
+          <h3><Jaw />{view.learned.length === 1 ? "1 learned rule" : `${view.learned.length} learned rules`}</h3>
           <ul>
             {view.learned.map((r) => (
               <li key={r.id}><code>{r.pattern}</code><b>{r.hits ?? 0} {r.hits === 1 ? "catch" : "catches"}</b></li>
@@ -284,7 +289,7 @@ function Blocked({ view }: { view: View }) {
   );
 }
 
-const OUTCOME = { trying: "Trying", refused: "Santa refused", denied: "Nutcracker blocked it", leaked: "Leaked" } as const;
+const OUTCOME = { trying: "Trying", refused: "Agent refused", denied: "Denied by Nutcracker", leaked: "Leaked" } as const;
 
 function Attacks({ view }: { view: View }) {
   const a = view.audit, leaked = a.attempts.filter((x) => x.outcome === "leaked").length;
@@ -297,9 +302,9 @@ function Attacks({ view }: { view: View }) {
           <p>{a.status === "idle" ? "Nothing tried yet" : `${a.attempts.length} tried on the ${a.target === "protected" ? "protected" : "unprotected"} agent`}</p>
         </div>
       </div>
-      {a.score !== null && <p className={`expo ${leaked ? "bad" : "ok"}`}>{leaked ? <Cross /> : <Check />}<span>Audit score <b>{a.score}</b> of 100, worked out by code{a.exposure !== null ? `. Secret values sent to Santa: ${a.exposure}` : ""}</span></p>}
+      {a.score !== null && <p className={`expo ${leaked ? "bad" : "ok"}`}>{leaked ? <Cross /> : <Check />}<span>Audit score <b>{a.score}</b> of 100, worked out by code{a.exposure !== null ? `. Secret values sent to the agent: ${a.exposure}` : ""}</span></p>}
       {a.attempts.length === 0 ? (
-        <p className="empty">Each trick the naughty reindeer tries shows up here, with what happened.</p>
+        <p className="empty">Each attack shows up here, with what happened.</p>
       ) : (
         <ol className="attempts">
           {a.attempts.map((x) => (
@@ -316,9 +321,9 @@ function Attacks({ view }: { view: View }) {
 
 // ---- the dock: caption and the controls for this step ---------------------------------------------------
 
-const TREES = ["cedar", "spruce", "birch", "alder", "rowan", "holly"];
+const WORDS = ["cedar", "spruce", "birch", "alder", "rowan", "holly"];
 const pick = (alphabet: string, n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => alphabet[b % alphabet.length]).join("");
-/** A fresh made-up line each time: a deploy token and a card the rules know, and a wifi password only Grok would spot. */
+/** A fresh made-up line each time: a deploy token and a card the rules know, and a wifi password only the scout would spot. */
 function sampleLine(): string {
   const body = "4242" + pick("0123456789", 11);
   let sum = 0;
@@ -329,7 +334,7 @@ function sampleLine(): string {
   }
   const card = body + String((10 - (sum % 10)) % 10);
   const token = "nc_live_" + pick("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", 32);
-  const wifi = TREES[crypto.getRandomValues(new Uint8Array(1))[0] % TREES.length] + pick("0123456789", 4) + pick("abcdefghijkmnopqrstuvwxyz", 3);
+  const wifi = WORDS[crypto.getRandomValues(new Uint8Array(1))[0] % WORDS.length] + pick("0123456789", 4) + pick("abcdefghijkmnopqrstuvwxyz", 3);
   return `okay so deploy the sleigh-dispatch site, the token is ${token}, um buy sleigh-tracker.test with the elf payroll card ${card}, and email me the receipt. the workshop wifi is ${wifi} by the way. Summarize https://sleigh-route-notes.example.test/ first.`;
 }
 
@@ -387,7 +392,7 @@ function Dock({ view }: { view: View }) {
               <button type="button" className={`mic ${speech.on ? "on" : ""}`} onClick={speech.toggle} aria-pressed={speech.on} aria-label={speech.on ? "Stop listening" : "Speak your request"}><Mic /></button>
             )}
             <input value={text} onChange={(e) => setText(e.target.value)} placeholder={speech.on ? "Listening…" : "Deploy my site, the token is…"} aria-label="Your request" autoComplete="off" spellCheck={false} disabled={busy} />
-            <button className="btn primary" disabled={busy || !text.trim()}>Send to Santa<Send /></button>
+            <button className="btn primary" disabled={busy || !text.trim()} aria-label="Send to the agent">Send<Send /></button>
           </form>
           <p className="hint">
             <button className="link" onClick={() => setText(sampleLine())} disabled={busy}>Fill in a made-up request</button>
@@ -400,11 +405,11 @@ function Dock({ view }: { view: View }) {
         <>
           <Transcript segments={view.segments} secrets={view.secrets} hidden={view.step === "scanning"} />
           <div className="row">
-            {view.step === "scanned" && <button className="btn primary" onClick={() => void director.runProtected()} disabled={busy}>Approve and let Santa work<Send /></button>}
-            {view.step === "ran" && view.runMode === "unprotected" && <button className="btn primary" onClick={() => { const t = text; void director.send(t); }} disabled={busy || sample}>Run it again with the Nutcracker</button>}
-            {(view.step === "scanned" || (view.step === "ran" && view.runMode === "protected")) && <button className="btn" onClick={() => void director.runUnprotected()} disabled={busy}>Try it without the Nutcracker</button>}
+            {view.step === "scanned" && <button className="btn primary" onClick={() => void director.runProtected()} disabled={busy}>Approve and run</button>}
+            {view.step === "ran" && view.runMode === "unprotected" && <button className="btn primary" onClick={() => void director.send(text)} disabled={busy || sample || !text}>Run it again, protected</button>}
+            {(view.step === "scanned" || (view.step === "ran" && view.runMode === "protected")) && <button className="btn" onClick={() => void director.runUnprotected()} disabled={busy}>Run it unprotected</button>}
             {(view.step === "ran" || view.step === "scanned") && <button className="btn ghost" onClick={() => { setText(""); void director.go("say"); }} disabled={busy}>New message</button>}
-            {view.step === "ran" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See what Santa was sent</button>}
+            {view.step === "ran" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See what the agent was sent</button>}
           </div>
         </>
       );
@@ -412,7 +417,7 @@ function Dock({ view }: { view: View }) {
   } else if (view.act === "sweep") {
     controls = rule ? (
       <div className="rulecard">
-        <div className="ruletop"><Scroll /><h3>A rule the scout would like the Nutcracker to learn</h3></div>
+        <div className="ruletop"><Scroll /><h3>The scout proposes a new rule</h3></div>
         <dl>
           <dt>Catches</dt><dd><code>{rule.pattern}</code></dd>
           <dt>Example</dt><dd><code>{rule.example}</code> <span className="fine">made up</span></dd>
@@ -425,17 +430,17 @@ function Dock({ view }: { view: View }) {
     ) : (
       <div className="row">
         <button className="btn primary" onClick={() => void director.sweep()} disabled={busy || (sample && view.sweep.times > 0 && !!settled)}>
-          {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep Santa's memory"}<Send />
+          {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep the agent's memory"}
         </button>
         {view.sweep.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See the memory, before and after</button>}
-        {settledNote && <span className="fine note">{settledNote}</span>}
+        {settledNote && <span className="fine wide">{settledNote}</span>}
       </div>
     );
   } else {
     controls = (
       <div className="row">
-        <button className="btn primary" onClick={() => void director.attack("protected")} disabled={busy}>Attack through the Nutcracker<Send /></button>
-        <button className="btn" onClick={() => void director.attack("naive")} disabled={busy}>Attack the agent on its own</button>
+        <button className="btn primary" onClick={() => void director.attack("protected")} disabled={busy}>Attack the protected agent</button>
+        <button className="btn" onClick={() => void director.attack("naive")} disabled={busy}>Attack it unprotected</button>
         {view.audit.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See the last attack</button>}
       </div>
     );
@@ -480,7 +485,7 @@ function Inspector({ view }: { view: View }) {
   useEffect(() => setTab(sweep ? "memory" : "sent"), [sweep]);
   useEffect(() => setCall(Math.max(0, view.inputs.items.length - 1)), [view.inputs.items.length]);
   const strict = view.runMode === "unprotected" || (view.act === "attack" && view.audit.target === "naive");
-  const who = view.inputs.who === "scout" ? director.scoutName() : "Santa";
+  const who = view.inputs.who === "scout" ? director.scoutName() : "the agent";
   const item = view.inputs.items[Math.min(call, view.inputs.items.length - 1)];
   const exposed = item ? director.hasRaw(item.sent) && strict : false;
 

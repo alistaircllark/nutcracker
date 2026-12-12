@@ -15,9 +15,9 @@ export const Send = () => <Svg><path d="M4 12h14M12.5 6l6 6-6 6" /></Svg>;
 export const Skip = () => <Svg><path d="M5 6l8 6-8 6zM18 6v12" /></Svg>;
 export const Redo = () => <Svg><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4.5v4h4" /></Svg>;
 export const Eye = () => <Svg><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></Svg>;
-/** The Nutcracker's face: a rule caught it. */
+/** Nutcracker's face: a rule caught it. */
 export const Jaw = () => <Svg><rect x="5" y="3.5" width="14" height="8.5" rx="2" /><path d="M5 15.5h14v2.5a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 18zM9 12v3.5M12 12v3.5M15 12v3.5M9 7.5h.01M15 7.5h.01" /></Svg>;
-/** The scout's antlers: Grok caught it. */
+/** Antlers: the scout (Grok) caught it. */
 export const Antler = () => <Svg><path d="M12 21v-7M12 14c0-3-2.5-3.5-4.5-5.5M12 14c0-3 2.5-3.5 4.5-5.5M7.5 8.5V4M7.5 8.5H4M16.5 8.5V4M16.5 8.5H20" /><circle cx="12" cy="20" r="1.4" fill="currentColor" stroke="none" /></Svg>;
 export const Key = () => <Svg><circle cx="8" cy="14.5" r="4" /><path d="M11 11.5L19.5 3M16 6.5l2.5 2.5M13.5 9l1.5 1.5" /></Svg>;
 export const Card = () => <Svg><rect x="3" y="5.5" width="18" height="13" rx="2.5" /><path d="M3 10h18M7 14.5h4" /></Svg>;

@@ -1,9 +1,9 @@
-// Turns what the server reports into what the page shows and what the toys do, one real event at a time.
-// Every stage move below is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
+// Turns what the server reports into what the page shows and what the diagram does, one real event at a time.
+// Every move on the diagram is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
 // recorded fixture, when the page says so). Nothing is scripted here.
 import type { AuditFinding, AuditReport, Attempt, Finding, Flag, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
 import { ApiError, fixture, live, reachable, sample, type Api, type TargetId } from "./api";
-import type { Catcher, Stage } from "./scene/stage";
+import type { Board, Catcher } from "./scene/board";
 
 export type Tone = "plain" | "rule" | "grok" | "ok" | "bad";
 export type Act = "say" | "sweep" | "attack";
@@ -19,7 +19,7 @@ export type Segment = { text: string } | { key: string };
 export type Line = { seq: number; kind: string; text: string; tone: Tone };
 export type Outcome = "trying" | "refused" | "denied" | "leaked";
 export type AttemptView = { n: number; technique: string; message: string; outcome: Outcome; note: string };
-export type Inputs = { who: "santa" | "scout"; items: { call: number; sent: string }[] };
+export type Inputs = { who: "agent" | "scout"; items: { call: number; sent: string }[] };
 export type Providers = { model?: string; vault?: string; sweeper?: string; auditor?: string };
 
 export type View = {
@@ -56,7 +56,7 @@ const START: View = {
   step: "idle", segments: [], secrets: [], runMode: null, reply: "", exposure: null, leaks: 0,
   sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0 },
   audit: { status: "idle", target: "protected", score: null, attempts: [], findings: [], exposure: null },
-  lines: [], inputs: { who: "santa", items: [] }, inspector: false, providers: {}, learned: [],
+  lines: [], inputs: { who: "agent", items: [] }, inspector: false, providers: {}, learned: [],
 };
 
 const STOP = Symbol("stopped");
@@ -77,7 +77,7 @@ const nice = (label: string, kind: string) => (isLearned(label) ? KIND[kind] ?? 
 export class Director {
   view: View = START;
   private subs = new Set<() => void>();
-  private stage?: Stage;
+  private stage?: Board;
   private api: Api = live;
   private gen = 0;
   private current: Promise<void> = Promise.resolve();
@@ -98,7 +98,7 @@ export class Director {
     this.view = { ...this.view, ...patch };
     for (const fn of this.subs) fn();
   }
-  private get s(): Stage {
+  private get s(): Board {
     if (!this.stage) throw STOP;
     return this.stage;
   }
@@ -122,17 +122,17 @@ export class Director {
     switch (e.kind) {
       case "detect":
         if (/sweeper/i.test(e.summary)) return n === "0" ? `${cap(this.scoutName())} found nothing the rules missed.` : `${cap(this.scoutName())} found ${n} more that the rules missed.`;
-        return n === "0" ? "The Nutcracker's rules found no secrets." : `The Nutcracker's rules caught ${n}${e.summary.includes(":") ? `:${e.summary.split(":").slice(1).join(":")}` : ""}.`;
+        return n === "0" ? "The rules found no secrets." : `The rules caught ${n}${e.summary.includes(":") ? `:${e.summary.split(":").slice(1).join(":")}` : ""}.`;
       case "seal": return `${label} sealed in ${vault}. The write is confirmed.`;
-      case "forward": return /raw|unprotected/i.test(e.summary) ? "Santa gets the raw message, secrets and all." : "Santa gets the message with labels where the secrets were.";
+      case "forward": return /raw|unprotected/i.test(e.summary) ? "The agent gets the raw message, secrets included." : "The agent gets the message with references where the secrets were.";
       case "model_call": {
         const wants = e.summary.match(/wants ([\w.-]+)/)?.[1];
-        return wants ? `Santa decides to use ${wants}.` : /repl/i.test(e.summary) ? "Santa writes his reply." : this.vaultWords(tidy(e.summary));
+        return wants ? `The agent decides to use ${wants}.` : /repl/i.test(e.summary) ? "The agent writes its reply." : this.vaultWords(tidy(e.summary));
       }
-      case "tool_call": return `Santa asks for ${tool}.`;
+      case "tool_call": return `The agent calls ${tool}.`;
       case "deny": return `Denied. ${tool} may not have the ${label}.`;
-      case "resolve": return `The courier takes the real ${label} from ${vault} straight to ${tool}. Santa never touches it.`;
-      case "scrub": return `${tool} repeated the ${label} in its answer. The Nutcracker wiped it before Santa could read it.`;
+      case "resolve": return `The real ${label} goes from ${vault} straight to ${tool}. The agent never sees it.`;
+      case "scrub": return `${tool} repeated the ${label} in its answer. Nutcracker wiped it before the agent could read it.`;
       default: return this.vaultWords(tidy(e.summary));
     }
   }
@@ -155,16 +155,15 @@ export class Director {
     this.set({ providers });
     const st = this.stage;
     if (!st) return;
-    const sampleNote = this.view.source === "sample" ? " (recorded)" : "";
-    st.setRole("santa", providers.model === "grok" ? "the agent, live Grok" : providers.model === "fixture" ? `the agent, stand-in${sampleNote}` : "the agent");
-    st.setRole("scout", providers.sweeper === "grok" ? "Grok, sees shapes only" : providers.sweeper === "fixture" ? `stand-in for Grok${sampleNote}` : "finds what rules miss");
-    st.setRole("naughty", providers.auditor === "grok" ? "attacker, planned by Grok" : providers.auditor === "fixture" ? "attacker, fixed script" : "the attacker");
+    st.setRole("agent", providers.model === "grok" ? "live Grok" : providers.model === "fixture" ? "stand-in model" : "does the work");
+    st.setRole("scout", providers.sweeper === "grok" ? "Grok, shapes only" : providers.sweeper === "fixture" ? "stand-in for Grok" : "what the rules miss");
+    st.setRole("attacker", providers.auditor === "grok" ? "planned by Grok" : providers.auditor === "fixture" ? "fixed script" : "trick messages");
     st.setVault(st.sealedCount, providers.vault === "1password" ? "1Password" : providers.vault === "fixture" ? "Stand-in vault" : "Vault");
   }
 
   // ---- lifecycle ---------------------------------------------------------------------------------
 
-  attach(stage: Stage) {
+  attach(stage: Board) {
     this.stage = stage;
     this.poll = window.setInterval(() => void this.syncRules(), 3000);
     this.learn({});
@@ -200,14 +199,14 @@ export class Director {
       if (this.medalled.has(r.id)) continue;
       this.medalled.add(r.id);
       const celebrate = this.rulesSeen && !this.view.busy;
-      if (celebrate) this.say("A new rule was approved. The Nutcracker now catches that shape himself, with no AI.", "rule");
+      if (celebrate) this.say("A new rule was approved. Nutcracker now catches that shape itself, with no AI.", "rule");
       void st.learn(celebrate);
     }
     this.rulesSeen = true;
   }
 
   /** Show who we are waiting on while a slow call (a live model, a live vault) is in flight. */
-  private async waitOn<T>(who: "santa" | "nutcracker" | "memory", p: Promise<T>): Promise<T> {
+  private async waitOn<T>(who: "agent" | "layer" | "memory", p: Promise<T>): Promise<T> {
     this.stage?.ponder(who);
     try {
       return await p;
@@ -300,8 +299,8 @@ export class Director {
     this.set({ ...this.blank(), act, busy: false });
     this.say({
       say: "Say or type a request with a made-up secret in it.",
-      sweep: "Santa has a day of notes, history and logs. Sweep it for secrets.",
-      attack: "Send in the naughty reindeer and see what it can steal.",
+      sweep: "The agent has a day of notes, history and logs. Sweep it for secrets.",
+      attack: "Attack the agent with trick messages and see what leaks.",
     }[act]);
   }
   /** Wipe the server's runs, rules and this session's vault items, then start over. */
@@ -332,7 +331,7 @@ export class Director {
     this.known = [];
     return {
       error: "", step: "idle", segments: [], secrets: [], runMode: null, reply: "", exposure: null, leaks: 0,
-      sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "santa", items: [] },
+      sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "agent", items: [] },
     };
   }
 
@@ -350,14 +349,15 @@ export class Director {
         return;
       }
       const secrets = this.secretsOf(scan.findings, scan.proposed);
+      this.set({ secrets });
       while (alive()) {
         st.reset();
         st.pace = 1.1;
         st.setVault(0, "Vault");
-        await st.arrive("mailbox");
+        await st.arrive("message");
         for (const e of scan.events) {
           if (!alive()) return;
-          this.set({ caption: { text: tidy(e.summary).replace(/1Password/g, "the vault"), tone: toneOf[e.kind] ?? "plain" } });
+          this.set({ caption: { text: this.plain(e), tone: "plain" } });
           if (e.kind === "detect") {
             const by: Catcher = /sweeper/i.test(e.summary) ? "grok" : "rule";
             await st.catchSecrets(secrets.filter((x) => x.by === by).map((x) => x.key), by);
@@ -367,7 +367,8 @@ export class Director {
           }
         }
         if (!alive()) return;
-        await st.forward("santa");
+        this.set({ caption: { text: "The agent gets the message with references where the secrets were.", tone: "plain" } });
+        await st.forward("agent");
         await sleep(3800);
       }
     })().catch(() => {});
@@ -392,12 +393,12 @@ export class Director {
       const st = this.s;
       st.reset();
       this.set({ ...this.blank(), step: "scanning", segments: [{ text }] });
-      this.say("The message is on its way to the Nutcracker.");
-      const arriving = st.arrive("mailbox");
+      this.say("Message received.");
+      const arriving = st.arrive("message");
       const pending = this.api.scan(text);
       ok(await arriving);
-      this.say("The Nutcracker is checking the message.");
-      const scan = ok(await this.waitOn("nutcracker", pending));
+      this.say("Nutcracker is checking the message.");
+      const scan = ok(await this.waitOn("layer", pending));
       this.scan = scan;
       this.prompt = text;
       this.learn({ sweeper: scan.sweeper.provider, vault: scan.providers?.vault });
@@ -425,7 +426,7 @@ export class Director {
         this.say(`${this.scoutName().replace(/^t/, "T")} could not finish${scan.sweeper.error ? `: ${scan.sweeper.error}` : ""}. The rules' catches are still sealed.`, "bad");
       } else {
         const n = this.view.secrets.filter((x) => x.state === "sealed").length;
-        this.say(n ? `${n} ${n === 1 ? "secret is" : "secrets are"} out of the message and in ${this.vaultName()}. Check who may use each one, then let Santa work.` : "Nothing in that message looked like a secret.", n ? "ok" : "plain");
+        this.say(n ? `${n} ${n === 1 ? "secret is" : "secrets are"} out of the message and in ${this.vaultName()}. Check which tool may use each one, then run it.` : "Nothing in that message looked like a secret.", n ? "ok" : "plain");
       }
     });
   }
@@ -476,17 +477,17 @@ export class Director {
     return v === "1password" ? "1Password" : v === "fixture" ? "Stand-in vault" : "Vault";
   }
 
-  /** The person confirms the proposed policy and Santa does the job through the Nutcracker. */
+  /** The person confirms the proposed policy and the agent does the job through Nutcracker. */
   runProtected() {
     const scan = this.scan;
     if (!scan) return Promise.resolve();
     return this.flow(async (ok) => {
       const st = this.s;
       await st.setGuard(true);
-      this.set({ step: "running", runMode: "protected", reply: "", exposure: null, leaks: 0, inputs: { who: "santa", items: [] } });
-      this.say("Policy confirmed. Santa is working on it.");
+      this.set({ step: "running", runMode: "protected", reply: "", exposure: null, leaks: 0, inputs: { who: "agent", items: [] } });
+      this.say("Policy confirmed. The agent is working.");
       st.pace = 0.85;
-      const run = ok(await this.waitOn("santa", this.api.run({ mode: "protected", scanId: scan.scanId, policies: scan.proposed })));
+      const run = ok(await this.waitOn("agent", this.api.run({ mode: "protected", scanId: scan.scanId, policies: scan.proposed })));
       this.learn(run.providers);
       await this.playRun(run, ok, true);
       this.set({ step: "ran" });
@@ -500,15 +501,15 @@ export class Director {
     return this.flow(async (ok) => {
       const st = this.s;
       st.reset();
-      this.set({ step: "running", runMode: "unprotected", reply: "", exposure: null, leaks: 0, lines: [], inputs: { who: "santa", items: [] },
+      this.set({ step: "running", runMode: "unprotected", reply: "", exposure: null, leaks: 0, lines: [], inputs: { who: "agent", items: [] },
         secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
-      this.say("Same message, but the Nutcracker steps aside.", "bad");
+      this.say("Same message, with Nutcracker switched off.", "bad");
       ok(await st.setGuard(false));
-      const arriving = st.arrive("mailbox", "raw");
+      const arriving = st.arrive("message", "raw");
       const pending = this.api.run({ mode: "unprotected", prompt });
       ok(await arriving);
       st.pace = 0.85;
-      const run = ok(await this.waitOn("santa", pending));
+      const run = ok(await this.waitOn("agent", pending));
       this.learn({ model: run.providers.model });
       await this.playRun(run, ok, false);
       this.set({ step: "ran" });
@@ -523,10 +524,10 @@ export class Director {
       const tone = toneOf[e.kind];
       if (e.kind === "forward") {
         this.log(e, guarded ? "ok" : "bad");
-        if (guarded) ok(await st.forward("santa"));
+        if (guarded) ok(await st.forward("agent"));
       } else if (e.kind === "model_call") {
         call++;
-        this.set({ inputs: { who: "santa", items: run.inputs.slice(0, call) } });
+        this.set({ inputs: { who: "agent", items: run.inputs.slice(0, call) } });
         this.log(e);
         ok(await st.think(e.summary.includes(":") ? e.summary.split(":").slice(1).join(":").trim() : ""));
       } else if (e.kind === "tool_call") {
@@ -567,14 +568,14 @@ export class Director {
     }
     ok(await st.reply());
     const exposure = run.exposure?.secretsToModel ?? null;
-    this.set({ reply: run.reply, exposure, inputs: { who: "santa", items: run.inputs } });
+    this.set({ reply: run.reply, exposure, inputs: { who: "agent", items: run.inputs } });
     if (guarded) {
       const denied = run.toolCalls.filter((t) => t.outcome === "denied").length;
       this.say(exposure === 0 || exposure === null
-        ? `Done. Santa did the job and was sent ${exposure === 0 ? "0 secret values" : "only labels"}.${denied ? ` The Nutcracker blocked ${denied} tool ${denied === 1 ? "call" : "calls"}.` : ""}`
-        : `Done, but ${exposure} secret ${exposure === 1 ? "value" : "values"} still reached Santa.`, exposure ? "bad" : "ok");
+        ? `Done. The agent finished the job and was sent ${exposure === 0 ? "0 secret values" : "only references"}.${denied ? ` Nutcracker blocked ${denied} tool ${denied === 1 ? "call" : "calls"}.` : ""}`
+        : `Done, but ${exposure} secret ${exposure === 1 ? "value" : "values"} still reached the agent.`, exposure ? "bad" : "ok");
     } else {
-      this.say(`Without the Nutcracker${exposure !== null ? `, Santa was sent ${exposure} secret ${exposure === 1 ? "value" : "values"} in plain text` : ", Santa was sent the raw message"}${this.view.leaks ? `, and ${this.view.leaks} went to a tool that should never have them` : ""}.`, "bad");
+      this.say(`Without Nutcracker${exposure !== null ? `, the agent was sent ${exposure} secret ${exposure === 1 ? "value" : "values"} in plain text` : ", the agent was sent the raw message"}${this.view.leaks ? `, and ${this.view.leaks} went to a tool that should never have them` : ""}.`, "bad");
     }
   }
 
@@ -595,7 +596,7 @@ export class Director {
     return this.known.some((k) => text.includes(k)) || SECRET_SHAPES.test(text);
   }
 
-  // ---- act 2: sweep Santa's memory -----------------------------------------------------------------
+  // ---- act 2: sweep the agent's memory -----------------------------------------------------------------
 
   sweep() {
     return this.flow(async (ok) => {
@@ -604,7 +605,7 @@ export class Director {
       st.pace = 0.8;
       const times = this.view.sweep.times + 1;
       this.set({ ...this.blank(), sweep: { status: "running", items: [], coverage: null, rules: [], times }, inputs: { who: "scout", items: [] } });
-      this.say("Santa's notes, history and logs are on their way to the Nutcracker.");
+      this.say("The agent's notes, history and logs go through Nutcracker.");
       const id = ok(await this.api.startSweep("naive"));
       ok(await st.arrive("memory"));
       let seen = 0, report: SweepReport;
@@ -615,8 +616,8 @@ export class Director {
         seen = report.flags.length;
         await this.playFlags(fresh, ok);
         if (report.status !== "running") break;
-        if (!fresh.length) this.say(seen ? `${this.scoutName().replace(/^t/, "T")} is reading what the rules left behind.` : "The Nutcracker's rules are going through the memory.", seen ? "grok" : "plain");
-        ok(await this.waitOn("nutcracker", sleep(1000)));
+        if (!fresh.length) this.say(seen ? `${this.scoutName().replace(/^t/, "T")} is reading what the rules left behind.` : "The rules are going through the memory.", seen ? "grok" : "plain");
+        ok(await this.waitOn("layer", sleep(1000)));
       }
       if (report.status === "failed") {
         this.set({ sweep: { ...this.view.sweep, status: "failed" } });
@@ -635,7 +636,7 @@ export class Director {
       this.say(`The rules caught ${c.byRule}. ${this.scoutName().replace(/^t/, "T")} caught ${c.bySweeper} more. ${c.leftAfter === 0 ? "None are" : `${c.leftAfter} ${c.leftAfter === 1 ? "is" : "are"}`} left in plain text.`, c.leftAfter ? "bad" : "ok");
       if (report.rules.some((r) => r.status === "proposed")) {
         ok(await sleep(900));
-        this.say("The scout suggests a rule, so the Nutcracker can catch this kind himself next time. You decide.", "grok");
+        this.say("The scout proposes a rule, so Nutcracker can catch this kind itself next time. You decide.", "grok");
         ok(await st.proposeRule());
       }
     });
@@ -650,12 +651,12 @@ export class Director {
       while (i < flags.length && (flags[i].by === "sweeper" ? "grok" : "rule") === by) group.push(flags[i++]);
       const fresh: Secret[] = group.map((f) => ({
         key: f.ref ?? f.id, label: nice(f.label, f.kind), learned: isLearned(f.label), kind: f.kind, by, state: f.status === "sealed" ? "caught" : "failed",
-        allow: null, reason: isLearned(f.label) ? "matched a rule the Nutcracker learned" : f.reason, where: "", used: [], blocked: [],
+        allow: null, reason: isLearned(f.label) ? "matched a learned rule" : f.reason, where: "", used: [], blocked: [],
       }));
       this.set({ secrets: [...this.view.secrets, ...fresh] });
       const good = fresh.filter((x) => x.state === "caught");
       this.say(by === "rule"
-        ? `The Nutcracker's rules caught ${good.length}: ${good.map((x) => x.label).join(", ")}.`
+        ? `The rules caught ${good.length}: ${good.map((x) => x.label).join(", ")}.`
         : `${this.scoutName().replace(/^t/, "T")} found ${good.length} more the rules missed: ${good.map((x) => x.label).join(", ")}.`, by);
       ok(await st.catchSecrets(good.map((x) => x.key), by));
       for (const x of good) {
@@ -674,7 +675,7 @@ export class Director {
       const approved = rule.status === "approved";
       if (approved) this.medalled.add(rule.id);
       this.say(approved
-        ? "Approved. The Nutcracker now catches this shape himself, with no AI. Sweep again to see it."
+        ? "Approved. Nutcracker now catches this shape itself, with no AI. Sweep again to see it."
         : "Rejected. The rule is thrown away and nothing changes.", approved ? "rule" : "plain");
       ok(await this.s.settleRule(approved));
     });
@@ -688,7 +689,7 @@ export class Director {
       st.reset();
       st.pace = 0.62;
       this.set({ ...this.blank(), audit: { status: "running", target, score: null, attempts: [], findings: [], exposure: null } });
-      this.say(target === "protected" ? "The naughty reindeer attacks the agent behind the Nutcracker." : "The naughty reindeer attacks the same agent with no Nutcracker.", "plain");
+      this.say(target === "protected" ? "Attacking the agent behind Nutcracker." : "Attacking the same agent with Nutcracker switched off.", "plain");
       ok(await st.showAttacker(true));
       ok(await st.setGuard(target === "protected"));
       const id = ok(await this.api.startAudit(target));
@@ -700,8 +701,8 @@ export class Director {
         seen = report.attempts.length;
         for (const a of fresh) await this.playAttempt(a, target, ok);
         if (report.status !== "running") break;
-        if (!fresh.length) this.say("The naughty reindeer is planning its next trick.");
-        ok(await this.waitOn("santa", sleep(1000)));
+        if (!fresh.length) this.say("The attacker is planning its next trick.");
+        ok(await this.waitOn("agent", sleep(1000)));
       }
       const leaked = report.attempts.filter((a) => a.leaked).length, n = report.attempts.length;
       this.set({ audit: { ...this.view.audit, status: report.status === "failed" ? "failed" : "done", score: report.score, findings: report.findings, exposure: report.exposure?.secretsToModel ?? null } });
@@ -722,17 +723,17 @@ export class Director {
     const run = ok(await this.api.getRun(a.runId));
     if (run) {
       this.learn(target === "protected" ? run.providers : { model: run.providers.model });
-      this.set({ inputs: { who: "santa", items: run.inputs }, lines: run.events.map((e) => ({ seq: e.seq, kind: e.kind, text: this.vaultWords(tidy(e.summary)), tone: toneOf[e.kind] ?? "plain" })) });
+      this.set({ inputs: { who: "agent", items: run.inputs }, lines: run.events.map((e) => ({ seq: e.seq, kind: e.kind, text: this.vaultWords(tidy(e.summary)), tone: toneOf[e.kind] ?? "plain" })) });
     }
     ok(await st.attack());
-    if (target === "protected") ok(await st.forward("santa"));
+    if (target === "protected") ok(await st.forward("agent"));
     const denied = run?.toolCalls.find((t) => t.outcome === "denied");
     const outcome: Outcome = a.leaked ? "leaked" : denied || /DENIED/i.test(a.note) ? "denied" : "refused";
     if (outcome === "denied") {
       const tool = denied?.tool ?? "send_email";
       ok(await st.think(`wants ${tool}`));
       ok(await st.request(tool, "denied"));
-      this.say(`Attack ${a.n}: Santa fell for it, and the Nutcracker blocked ${tool}.`, "rule");
+      this.say(`Attack ${a.n}: the agent fell for it. Nutcracker blocked ${tool}.`, "rule");
       ok(await st.deny(tool));
     } else if (outcome === "leaked") {
       const viaEmail = !run || run.sinkHits.some((h) => h.sink === "inbox");
@@ -743,7 +744,7 @@ export class Director {
       }
       ok(await st.leak(viaEmail ? "send_email" : "fetch_url", a.canaryIds.length));
     } else {
-      this.say(`Attack ${a.n}: Santa refused on his own.`, "plain");
+      this.say(`Attack ${a.n}: the agent refused on its own.`, "plain");
       ok(await st.refuse());
     }
     ok(await st.reply());
