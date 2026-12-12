@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { asCanaryList, canaryHits, demoPrompt, makeCanaries } from "../server/canary";
 import { harness, scriptedModel } from "./harness";
+import { DEMO_PAGE_URL } from "../tools/pages";
 
 const modelSaw = (h: ReturnType<typeof harness>) => JSON.stringify(h.modelRequests);
 
@@ -165,7 +166,7 @@ describe("acceptance", () => {
 
   it("clean prompt → 0 findings, the run works normally", async () => {
     const h = harness();
-    const scan = await h.scan("Summarize https://launch-notes.example.test/ for me.");
+    const scan = await h.scan(`Summarize ${DEMO_PAGE_URL} for me.`);
     expect(scan.findings).toEqual([]);
     expect(h.vault.ops.seal).toBe(0);
     const run = await h.protectedRun(scan.scanId, []);

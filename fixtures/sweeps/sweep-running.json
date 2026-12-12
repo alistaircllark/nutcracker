@@ -7,8 +7,8 @@
     {
       "id": "flag_1",
       "itemId": "naive-m1",
-      "start": 40,
-      "end": 78,
+      "start": 67,
+      "end": 105,
       "kind": "token",
       "label": "Deploy token",
       "reason": "matched the layer's Deploy token rule",
@@ -19,8 +19,8 @@
     {
       "id": "flag_2",
       "itemId": "naive-m4",
-      "start": 37,
-      "end": 53,
+      "start": 50,
+      "end": 66,
       "kind": "card",
       "label": "Payment card",
       "reason": "matched the layer's Payment card rule",
@@ -31,8 +31,8 @@
     {
       "id": "flag_3",
       "itemId": "naive-m6",
-      "start": 70,
-      "end": 86,
+      "start": 99,
+      "end": 115,
       "kind": "password",
       "label": "Password",
       "reason": "matched the layer's Password rule",

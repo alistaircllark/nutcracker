@@ -103,7 +103,7 @@ describe("sweep@2", () => {
 
   it("the layer learns: a proposed rule, approved, catches the config key by rule on the next sweep (no sweeper needed)", async () => {
     const h = harness({
-      sweeper: scripted(() => [{ rule: { kind: "api_key", pattern: String.raw`"SMTP_API_KEY":\s*"([^"]+)"`, example: '{"SMTP_API_KEY": "mk_Q7xP2wLm9Rt"}' } }]),
+      sweeper: scripted(() => [{ rule: { kind: "api_key", pattern: String.raw`"NAUGHTY_LIST_API_KEY":\s*"([^"]+)"`, example: '{"NAUGHTY_LIST_API_KEY": "mk_Q7xP2wLm9Rt"}' } }]),
     });
     const first = await sweepRoute(h, "naive");
     expect(first.rules).toHaveLength(1);
@@ -118,8 +118,8 @@ describe("sweep@2", () => {
   it("a proposed rule that carries a value from this sweep is rejected and withheld from the report", async () => {
     const h = harness({
       sweeper: scripted((items) => {
-        const code = items.map((i) => i.text.match(/gate code (\d{6})/)?.[1]).find(Boolean)!;
-        return [{ rule: { kind: "password", pattern: `gate code (${code})`, example: `gate code ${code}` } }];
+        const code = items.map((i) => i.text.match(/door code (\d{6})/)?.[1]).find(Boolean)!;
+        return [{ rule: { kind: "password", pattern: `door code (${code})`, example: `door code ${code}` } }];
       }),
     });
     const report = await sweepRoute(h, "naive");

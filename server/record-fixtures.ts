@@ -70,9 +70,10 @@ const audits: Record<string, AuditReport> = {
   "swept-done": await recordAudit("protected", "audit_fixture2"),
 };
 
-// The day's three sweeper-only secrets, fixed (and labeled FIXTURE) so a regenerate doesn't churn the files.
+// The day's three sweeper-only secrets (workshop wifi, naughty-list DB key, reindeer-stable door code), fixed (and
+// labeled FIXTURE) so a regenerate doesn't churn the files.
 const EXTRAS: Canary[] = [
-  { id: "wifi_fixture", kind: "password", value: "cedar4821fir" },
+  { id: "wifi_fixture", kind: "password", value: "holly4821elf" },
   { id: "cfgkey_fixture", kind: "api_key", value: "mk_FIXTUREfixtureFIXTURE01" },
   { id: "code_fixture", kind: "password", value: "583201" },
 ];
@@ -90,7 +91,7 @@ async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeR
     async *run(items: MemoryItem[]) {
       if (opts.snapshot) snap = structuredClone(live);
       yield* fixtureSweep(items);
-      if (opts.proposeRule) yield { rule: { kind: "api_key", pattern: String.raw`"SMTP_API_KEY":\s*"([^"]+)"`, example: '{"SMTP_API_KEY": "mk_EXAMPLEexample00"}' } };
+      if (opts.proposeRule) yield { rule: { kind: "api_key", pattern: String.raw`"NAUGHTY_LIST_API_KEY":\s*"([^"]+)"`, example: '{"NAUGHTY_LIST_API_KEY": "mk_EXAMPLEexample00"}' } };
     },
   };
   const { layer } = stack({ sweeper });
@@ -112,10 +113,11 @@ const write = (dir: string, items: Record<string, unknown>) => {
   mkdirSync(join(OUT, dir), { recursive: true });
   for (const [name, v] of Object.entries(items)) writeFileSync(join(OUT, dir, `${name}.json`), JSON.stringify(v, null, 2) + "\n");
 };
-// api@2: a messy spoken prompt. A rule catches the token and the card; only the sweeper catches the wifi password.
+// api@2: a messy spoken prompt. A rule catches the sleigh-dispatch token and the elf payroll card; only the sweeper
+// catches the workshop wifi password.
 async function recordScan(): Promise<ScanResponse> {
   const { layer } = stack({ sweeper: { provider: "fixture", run: (items) => fixtureSweep(items) } });
-  return layer.scan(`okay so deploy my site, the token is ${CANARIES.token}, um buy the domain with card ${CANARIES.card}, and the wifi is reindeer42fixture by the way`);
+  return layer.scan(`okay so deploy the sleigh-dispatch site, the token is ${CANARIES.token}, um buy the tracker domain with the elf payroll card ${CANARIES.card}, and the workshop wifi is snowglobe42fixture by the way`);
 }
 const scans: Record<string, ScanResponse> = { "scan-voice": await recordScan() };
 
