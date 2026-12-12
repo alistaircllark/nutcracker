@@ -2,6 +2,9 @@
   "name": "nutcracker",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "NC_MODEL=fixture NC_VAULT=fixture NC_AUDITOR=fixture NC_SWEEPER=fixture tsx watch server/main.ts",
     "dev:fixture": "npm run dev",
@@ -12,7 +15,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "fixtures": "tsx server/record-fixtures.ts",
-    "check": "./check"
+    "check": "./check",
+    "web": "vite --config web/vite.config.ts"
   },
   "dependencies": {
     "@1password/sdk": "^0.6.0",

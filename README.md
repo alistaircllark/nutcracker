@@ -19,6 +19,9 @@ This README is the quick start; if it disagrees with `CONTRACT.md`, the contract
 
 ## Quick start (no keys needed)
 
+Node **22.12 or newer** (`engines` in `package.json`; hono and vite need 22.12). `./check` passes on Node 22 and 24;
+vitest doesn't support the odd releases 23 and 25.
+
 ```bash
 npm install
 npm run dev          # fixture dev loop: http://127.0.0.1:8787, every provider = fixture, restarts on save

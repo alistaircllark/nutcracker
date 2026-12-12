@@ -44,7 +44,8 @@ export const BUILTIN_RULES: BuiltinRule[] = [
     // nothing; "is" must be a whole word ("password isolde2024" isn't "password is olde2024"). One whitespace run
     // on each side, so "password" + 50k spaces is linear, not quadratic. The value runs to the next whitespace.
     id: "builtin_password", kind: "password", label: "Password",
-    pattern: String.raw`\b(?i:password|passwd|pwd|passcode)(?:\s*[:=]|\s+(?i:is)\b)\s*["']?(\S{4,})`,
+    // Case-insensitive words spelled as explicit case classes, not a (?i:...) group: RegExp modifiers need Node 23+.
+    pattern: String.raw`\b(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd]|[Pp][Aa][Ss][Ss][Cc][Oo][Dd][Ee])(?:\s*[:=]|\s+[Ii][Ss]\b)\s*["']?(\S{4,})`,
     example: "the password is hunter2-elf", confidence: 0.85,
   },
 ];
@@ -113,7 +114,17 @@ export function matchRules(text: string, rules: CompiledRule[]): Finding[] {
   return mergeOverlaps(found);
 }
 
-const BUILTINS = BUILTIN_RULES.map(compile);
+/** compile, but a pattern this Node can't compile turns that one rule off (logged by id) instead of crashing startup. */
+export function safeCompile(r: Parameters<typeof compile>[0] & { id?: string }): CompiledRule | undefined {
+  try {
+    return compile(r);
+  } catch {
+    console.error(`rule ${r.id ?? r.label} does not compile on Node ${process.version}; it is off`);
+    return undefined;
+  }
+}
+
+const BUILTINS = BUILTIN_RULES.map(safeCompile).filter((r): r is CompiledRule => !!r);
 
 /** The built-in rules alone. */
 export function detectPatterns(text: string): Finding[] {

@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import plugin from "./plugin.json" with { type: "json" };
 import { createMcpTools } from "./tools";
@@ -123,7 +125,17 @@ export function createMcpServer() {
   });
 }
 
-if (import.meta.main) {
+// Run directly (`npx tsx mcp/server.ts`), not imported by a test. Not import.meta.main: that needs Node 24.2+ and
+// tsx doesn't shim it, so on Node 22 (and 24.1) the server silently never started.
+const isEntry = () => {
+  try {
+    return !!process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
+  } catch {
+    return false;
+  }
+};
+
+if (isEntry()) {
   try {
     const server = createMcpServer();
     server.on("error", () => {

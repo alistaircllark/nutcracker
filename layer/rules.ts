@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { type Finding, Rule, type SecretKind } from "shared/schema";
 import { z } from "zod";
-import { BUILTIN_RULES, type BuiltinRule, compile, type CompiledRule, matchRules } from "./patterns";
+import { BUILTIN_RULES, type BuiltinRule, compile, type CompiledRule, matchRules, safeCompile } from "./patterns";
 import { createFileStore, type StoreData } from "./rules-store";
 
 export const MAX_PATTERN = 200;
@@ -36,6 +36,8 @@ export function freshLike(value: string): string {
 export function unsafePattern(pattern: string): string | null {
   if (!pattern) return "empty pattern";
   if (pattern.length > MAX_PATTERN) return `longer than ${MAX_PATTERN} characters`;
+  // Checked before compiling: Node 22 can't compile (?i:...) and V8's support in Node 23/24 misses some cases.
+  if (inlineModifier(pattern)) return "uses an inline modifier group like (?i:...), which Node 22 can't compile; spell the cases out ([Pp]assword)";
   let re: RegExp;
   try {
     re = new RegExp(pattern, "d");
@@ -46,6 +48,21 @@ export function unsafePattern(pattern: string): string | null {
   if (nestedQuantifier(pattern)) return "has a nested quantifier (catastrophic backtracking)";
   if (re.test("")) return "matches the empty string";
   return null;
+}
+
+/** True when the pattern has an inline modifier group, (?i:...), (?-i:...), (?ms-i:...), outside a character class.
+ *  After "(?" every other group form is ":", "=", "!" or "<", so a letter or "-" there is a modifier. */
+export function inlineModifier(p: string): boolean {
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i];
+    if (c === "\\") { i++; continue; }
+    if (c === "[") {
+      for (i++; i < p.length && p[i] !== "]"; i++) if (p[i] === "\\") i++;
+      continue;
+    }
+    if (c === "(" && p[i + 1] === "?" && /[A-Za-z-]/.test(p[i + 2] ?? "")) return true;
+  }
+  return false;
 }
 
 /** True when a quantified group contains a quantifier or an alternation: (a+)+, (\w*)*, (a|aa)+, (x{2,})+. */
@@ -219,7 +236,7 @@ export function createRules(opts: {
   for (const b of opts.builtins ?? BUILTIN_RULES) {
     entries.set(b.id, {
       rule: { id: b.id, kind: b.kind, pattern: b.pattern, example: b.example, status: "approved", proposedBy: "builtin" },
-      compiled: compile(b),
+      compiled: safeCompile(b),
     });
   }
   const isBuiltin = (id: string) => entries.get(id)?.rule.proposedBy === "builtin";
