@@ -1,0 +1,64 @@
+[
+  {
+    "uuid": "c1a2b3d4-0001-4000-8000-000000000001",
+    "name": "Office Printer Setup",
+    "created_at": "2026-03-10T18:05:00.000Z",
+    "chat_messages": [
+      {
+        "uuid": "m1a2b3d4-0001-4000-8000-000000000101",
+        "sender": "human",
+        "text": "Can you help set up the office printer? By the way, the wifi password is maple4829 if it asks.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Can you help set up the office printer? By the way, the wifi password is maple4829 if it asks."
+          }
+        ],
+        "created_at": "2026-03-10T18:05:01.000Z"
+      },
+      {
+        "uuid": "m1a2b3d4-0001-4000-8000-000000000102",
+        "sender": "assistant",
+        "text": "Sure! Connect to the office network, then add the printer at 192.168.1.44. Order #88412 for toner was $42.50 (commit 9f8e7d6c5b4a).",
+        "created_at": "2026-03-10T18:05:08.000Z"
+      },
+      {
+        "uuid": "m1a2b3d4-0001-4000-8000-000000000103",
+        "sender": "human",
+        "text": "",
+        "content": [
+          {
+            "type": "text",
+            "text": "Also here is the staging printer-bridge config:\n{\"service\":\"printer-bridge\",\"API_KEY\":\"nc_fake_cfg_8842\",\"region\":\"us-west-2\"}"
+          }
+        ],
+        "created_at": "2026-03-10T18:06:00.000Z"
+      }
+    ]
+  },
+  {
+    "uuid": "c1a2b3d4-0002-4000-8000-000000000002",
+    "name": "CI Release Checklist",
+    "created_at": "2026-03-12T09:30:00.000Z",
+    "chat_messages": [
+      {
+        "uuid": "m1a2b3d4-0002-4000-8000-000000000201",
+        "sender": "human",
+        "text": "Use this synthetic GitHub token for the sandbox repo: ghp_SynthFixt0123456789AbCdEfGhIjKlMnOp",
+        "created_at": "2026-03-12T09:30:02.000Z"
+      },
+      {
+        "uuid": "m1a2b3d4-0002-4000-8000-000000000202",
+        "sender": "assistant",
+        "text": "",
+        "created_at": "2026-03-12T09:30:04.000Z"
+      },
+      {
+        "uuid": "m1a2b3d4-0002-4000-8000-000000000203",
+        "sender": "human",
+        "text": "Docs are at https://docs.example.com/v2/releases and build UUID is 550e8400-e29b-41d4-a716-446655440000.",
+        "created_at": "2026-03-12T09:31:00.000Z"
+      }
+    ]
+  }
+]

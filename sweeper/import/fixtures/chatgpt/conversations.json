@@ -1,0 +1,115 @@
+[
+  {
+    "id": "67a1b2c3-0001-4000-8000-000000000010",
+    "title": "Staging Deploy Notes",
+    "create_time": 1741600000,
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": ["sys1"]
+      },
+      "sys1": {
+        "id": "sys1",
+        "message": {
+          "id": "sys1",
+          "author": { "role": "system" },
+          "content": {
+            "content_type": "text",
+            "parts": ["You are a helpful assistant."]
+          },
+          "create_time": 1741600001
+        },
+        "parent": "root",
+        "children": ["u1"]
+      },
+      "u1": {
+        "id": "u1",
+        "message": {
+          "id": "u1",
+          "author": { "role": "user" },
+          "content": {
+            "content_type": "text",
+            "parts": ["Hey, can you debug this webhook? The guest wifi is birch9031 while we test on the tablet."]
+          },
+          "create_time": 1741600010
+        },
+        "parent": "sys1",
+        "children": ["a1"]
+      },
+      "a1": {
+        "id": "a1",
+        "message": {
+          "id": "a1",
+          "author": { "role": "assistant" },
+          "content": {
+            "content_type": "text",
+            "parts": [""]
+          },
+          "create_time": 1741600012
+        },
+        "parent": "u1",
+        "children": ["u2"]
+      },
+      "u2": {
+        "id": "u2",
+        "message": {
+          "id": "u2",
+          "author": { "role": "user" },
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              { "content_type": "image_asset_pointer", "asset_pointer": "file-service://fake-001" },
+              "Here is the config JSON:\n{\"env\":\"staging\",\"DB_PASSWORD\":\"FakeDbPass99!\",\"port\":5432}"
+            ]
+          },
+          "create_time": 1741600020
+        },
+        "parent": "a1",
+        "children": ["a2"]
+      },
+      "a2": {
+        "id": "a2",
+        "message": {
+          "id": "a2",
+          "author": { "role": "assistant" },
+          "content": {
+            "content_type": "text",
+            "parts": ["Checked deploy build #44210 at https://status.example.com, hash a1b2c3d4e5f6, total $19.99."]
+          },
+          "create_time": 1741600030
+        },
+        "parent": "u2",
+        "children": []
+      }
+    }
+  },
+  {
+    "conversation_id": "67a1b2c3-0002-4000-8000-000000000020",
+    "title": "Token Rotation",
+    "create_time": 1741700000,
+    "mapping": {
+      "root2": {
+        "id": "root2",
+        "message": null,
+        "parent": null,
+        "children": ["m1"]
+      },
+      "m1": {
+        "id": "m1",
+        "message": {
+          "id": "m1",
+          "author": { "role": "user" },
+          "content": {
+            "content_type": "text",
+            "parts": ["Synthetic token ghp_ChatGptFake0123456789AbCdEfGhIjKlMnO for sandbox CI."]
+          },
+          "create_time": 1741700005
+        },
+        "parent": "root2",
+        "children": []
+      }
+    }
+  }
+]

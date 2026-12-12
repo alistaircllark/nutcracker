@@ -1,0 +1,32 @@
+[
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Remind me how to configure the office router; the wifi password is spruce6154.",
+    "time": "2026-03-15T14:22:10.000Z",
+    "safeHtmlItem": [
+      {
+        "html": "<p>Open <b>192.168.0.1</b> and paste your config:</p><pre><code>{\"SERVICE_API_KEY\": \"gem_fake_key_7721\"}</code></pre><p>See &lt;https://docs.example.com/router&gt; &amp; order #55102.</p>"
+      }
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Check this sandbox token ghp_GeminiFake0123456789AbCdEfGhIjKlMnOp",
+    "time": "2026-03-16T09:10:00.000Z",
+    "subtitles": [
+      {
+        "name": "Attached note: door code 4417"
+      }
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted What is the capital of France?",
+    "time": "2026-03-17T11:00:00.000Z",
+    "safeHtmlItem": [
+      {
+        "html": "<p>The capital of France is Paris. Reference build 2026-03, commit 0a1b2c3d4e5f.</p>"
+      }
+    ]
+  }
+]
