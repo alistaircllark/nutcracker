@@ -59,6 +59,7 @@ export class Board {
   private slip?: HTMLElement;
   private rule?: HTMLElement;
   private dots?: HTMLElement;
+  private tapEl!: HTMLElement;
   private held = new Map<string, Held>();
   /** Where the thing being checked is waiting: the left port for a message, the right for memory. */
   private desk: P = PORT.layerIn;
@@ -152,6 +153,22 @@ export class Board {
     this.node("memory", 170, 84, ICON.memory, "Memory", "notes, logs");
     this.node("attacker", 184, 88, ICON.attacker, "Attacker", "trick messages").classList.add("gone");
     this.paths["att-m"].classList.add("gone");
+    // What each wire carries, written on the diagram, so the picture explains itself.
+    const label = (text: string, at: P, cls = "") => {
+      const l = el("div", `wl ${cls}`, this.canvas);
+      l.textContent = text;
+      l.style.left = `${at[0]}px`;
+      l.style.top = `${at[1]}px`;
+    };
+    label("references only", [548, 200]);
+    label("secrets go in", [340, 432]);
+    label("real value, only to the allowed tool, only for that call", [652, 578], "mint");
+    // The wire tap: exactly what goes to the agent, which is also all an eavesdropper could ever get.
+    const tap = (this.tapEl = el("div", "tap", this.canvas));
+    el("b", "", tap).textContent = "What the agent, and anyone listening in, receives";
+    el("span", "chips", tap);
+    el("i", "", tap);
+    this.tap([], null);
     for (const t of TOOLS) {
       const n = el("div", "node tool", this.canvas);
       n.style.cssText = `left:772px;top:${TOOL_Y[t] - 29}px;width:204px;height:58px`;
@@ -403,6 +420,19 @@ export class Board {
     return this.sealed;
   }
 
+  /** Fill the wire tap: the references (or exposed secrets) in what was just sent to the agent. */
+  tap(chips: { text: string; tone: "rule" | "grok" | "raw" }[], exposed: number | null) {
+    const box = this.tapEl.querySelector(".chips")!, verdict = this.tapEl.querySelector("i")!;
+    box.replaceChildren(...chips.slice(0, 6).map((c) => {
+      const chip = el("span", `chip ${c.tone}`);
+      chip.textContent = c.text;
+      return chip;
+    }));
+    this.tapEl.classList.toggle("bad", !!exposed);
+    this.tapEl.classList.toggle("ok", exposed === 0);
+    verdict.textContent = exposed === null ? "nothing sent yet" : exposed ? `${exposed} secret ${exposed === 1 ? "value" : "values"} in plain text` : "0 secret values";
+  }
+
   /** Three bouncing dots over whoever the page is waiting on (a live model call can take a while). */
   ponder(who: "agent" | "layer" | "memory" | null) {
     this.dots?.remove();
@@ -553,7 +583,7 @@ export class Board {
     this.tools[tool]?.classList.add("used", "real");
     this.flash(this.tools[tool], "is-ok", 900);
     this.spark(this.toolIn(tool), "var(--green)", 7);
-    this.note("Real value used here", "ok", [870, toolY(tool) - 44], 1500);
+    this.note("From the vault, this call only", "ok", [636, toolY(tool) - 30], 1900);
     await this.wait(320);
     this.fade(o);
   }
@@ -606,6 +636,12 @@ export class Board {
       await this.move(o, this.along(`out-${tool}`), 620, `out-${tool}`);
       this.fade(o);
     }));
+  }
+
+  /** Tools a sweep found risky grants on. */
+  risk(tools: string[]) {
+    for (const t of tools) this.tools[t]?.classList.add("risky");
+    if (tools[0]) this.note(tools.length === 1 ? "Risky grant" : "Risky grants", "bad", [870, Math.min(...tools.map(toolY)) - 46], 2000);
   }
 
   /** The attacker posts a trick message. */
@@ -667,6 +703,7 @@ export class Board {
   reset(all = false) {
     this.flush();
     this.ponder(null);
+    this.tap([], null);
     this.packets.replaceChildren();
     this.held.clear();
     this.msg = this.slip = this.rule = undefined;

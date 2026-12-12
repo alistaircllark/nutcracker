@@ -3,8 +3,8 @@
 // V-shaped stitch, so the pattern has the grain of real knitwear instead of flat pixels.
 
 export const YARN = {
-  pine: "#114433", pineDeep: "#0a2d22", moss: "#2c6a54", sage: "#5d977e", snow: "#f6efe0",
-  berry: "#d92f3d", berryDeep: "#8f2530", gold: "#f3bf45", coal: "#071d17", skin: "#f2c8a6", ink: "#16121a",
+  pine: "#1d1d21", pineDeep: "#0a0a0c", moss: "#45454c", sage: "#b9b6af", snow: "#f4f1ea",
+  berry: "#d92f3d", berryDeep: "#8f2530", gold: "#f3bf45", coal: "#0c0c0e", skin: "#f2c8a6", ink: "#16121a",
 };
 type Yarn = keyof typeof YARN;
 
@@ -60,7 +60,7 @@ const tile = (bmp: string[], gap: number, map: Record<string, Yarn>, shift = 0):
 const stripe = (ch: string, map: Record<string, Yarn>, rows = 1): Band => ({ rows, map, at: () => ch });
 const blank = (rows: number): Band => ({ rows, map: {}, at: () => "." });
 
-/** The sweater, top to bottom. It repeats down the page. Big motifs are tone-on-tone; the trim is loud. */
+/** The sweater, top to bottom: black wool, white motifs, red trim. It repeats down the page. */
 const SWEATER: Band[] = [
   stripe("r", { r: "berry" }, 2), stripe("w", { w: "snow" }), stripe("r", { r: "berry" }), blank(2),
   tile(ZIGZAG, 0, { w: "snow" }), blank(3),
@@ -69,7 +69,7 @@ const SWEATER: Band[] = [
   tile(ZIGZAG, 0, { w: "berry" }), tile(ZIGZAG, 0, { w: "moss" }, 3), blank(3),
   tile(REINDEER, 8, { w: "sage", r: "berry" }), blank(3),
   stripe("w", { w: "moss" }), stripe("r", { r: "berryDeep" }), stripe("w", { w: "moss" }), blank(3),
-  tile(TREE, 4, { w: "sage", y: "gold" }, 2), blank(3),
+  tile(TREE, 4, { w: "sage", y: "berry" }, 2), blank(3),
   tile(DIAMOND, 3, { w: "moss", r: "berry" }), blank(3),
 ];
 const SWEATER_ROWS = SWEATER.reduce((n, b) => n + b.rows, 0);

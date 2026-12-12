@@ -113,12 +113,12 @@ export const sample: Api = {
   async getRun() {
     return undefined;
   },
-  async startSweep() {
-    return "recorded";
+  async startSweep(target) {
+    return target;
   },
-  async getSweep() {
+  async getSweep(id) {
     await pause(250);
-    return fixture<SweepReport>("sweeps/sweep-with-rule");
+    return fixture<SweepReport>(id === "protected" ? "sweeps/sweep-protected" : "sweeps/sweep-with-rule");
   },
   async decideRule(id, action) {
     const rule = fixture<SweepReport>("sweeps/sweep-with-rule").rules.find((r) => r.id === id);

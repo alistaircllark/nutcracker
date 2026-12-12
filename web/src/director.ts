@@ -1,7 +1,7 @@
 // Turns what the server reports into what the page shows and what the diagram does, one real event at a time.
 // Every move on the diagram is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
 // recorded fixture, when the page says so). Nothing is scripted here.
-import type { AuditFinding, AuditReport, Attempt, Finding, Flag, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
+import type { AuditFinding, AuditReport, Attempt, Finding, Flag, PermissionRisk, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
 import { ApiError, fixture, live, reachable, sample, type Api, type Listed, type TargetId } from "./api";
 import type { Board, Catcher } from "./scene/board";
 
@@ -38,13 +38,15 @@ export type View = {
   exposure: number | null;
   leaks: number;
   // act 2
-  sweep: { status: "idle" | "running" | "done" | "failed"; items: SweepReport["items"]; coverage: SweepReport["coverage"] | null; rules: Rule[]; times: number };
+  sweep: { status: "idle" | "running" | "done" | "failed"; items: SweepReport["items"]; coverage: SweepReport["coverage"] | null; rules: Rule[]; times: number; target: string; permissions: PermissionRisk[] };
   // act 3
   audit: { status: "idle" | "running" | "done" | "failed"; target: TargetId; score: number | null; attempts: AttemptView[]; findings: AuditFinding[]; exposure: number | null };
   // evidence
   lines: Line[];
   inputs: Inputs;
   inspector: boolean;
+  /** Which evidence tab to show when the drawer is opened from a button ("" = leave it). */
+  tab: string;
   providers: Providers;
   /** Approved rules the layer learned (not built-ins), straight from GET /api/rules. */
   learned: Rule[];
@@ -54,9 +56,9 @@ const START: View = {
   mode: "landing", act: "say", source: "checking", busy: false, error: "",
   caption: { text: "", tone: "plain" },
   step: "idle", segments: [], secrets: [], runMode: null, reply: "", exposure: null, leaks: 0,
-  sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0 },
+  sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0, target: "naive", permissions: [] },
   audit: { status: "idle", target: "protected", score: null, attempts: [], findings: [], exposure: null },
-  lines: [], inputs: { who: "agent", items: [] }, inspector: false, providers: {}, learned: [],
+  lines: [], inputs: { who: "agent", items: [] }, inspector: false, tab: "", providers: {}, learned: [],
 };
 
 const STOP = Symbol("stopped");
@@ -379,8 +381,8 @@ export class Director {
       this.set({ error: msg, caption: { text: msg, tone: "bad" } });
     }
   }
-  toggleInspector(open?: boolean) {
-    this.set({ inspector: open ?? !this.view.inspector });
+  toggleInspector(open?: boolean, tab = "") {
+    this.set({ inspector: open ?? !this.view.inspector, tab });
   }
   private blank(): Partial<View> {
     this.scan = undefined;
@@ -398,35 +400,24 @@ export class Director {
     const id = ++this.gen, st = this.stage;
     if (!st) return;
     const alive = () => id === this.gen && this.view.mode === "landing";
+    const ok = <T,>(v: T): T => {
+      if (!alive()) throw STOP;
+      return v;
+    };
     this.current = (async () => {
-      let scan: ScanResponse;
-      try {
-        scan = fixture<ScanResponse>("scans/scan-voice");
-      } catch {
-        return;
-      }
-      const secrets = this.secretsOf(scan.findings, scan.proposed);
-      this.set({ secrets });
+      // One whole recorded run: secrets are caught and sealed, then the agent does the job with references
+      // and the real values go from the vault straight to the tools.
+      const run = fixture<Run>("runs/protected-ok");
+      const cut = Math.max(0, run.events.findIndex((e) => e.kind === "forward"));
       while (alive()) {
         st.reset();
-        st.pace = 1.1;
+        st.pace = 1.05;
         st.setVault(0, "Vault");
-        await st.arrive("message");
-        for (const e of scan.events) {
-          if (!alive()) return;
-          this.set({ caption: { text: this.plain(e), tone: "plain" } });
-          if (e.kind === "detect") {
-            const by: Catcher = /sweeper/i.test(e.summary) ? "grok" : "rule";
-            await st.catchSecrets(secrets.filter((x) => x.by === by).map((x) => x.key), by);
-          } else if (e.kind === "seal" && e.ref) {
-            await st.seal(e.ref);
-            if (alive()) st.setVault(st.sealedCount, "Vault");
-          }
-        }
-        if (!alive()) return;
-        this.set({ caption: { text: "The agent gets the message with references where the secrets were.", tone: "plain" } });
-        await st.forward("agent");
-        await sleep(3800);
+        this.set({ secrets: this.secretsOf(run.findings, run.policies), lines: [], reply: "", exposure: null, inputs: { who: "agent", items: [] } });
+        ok(await st.arrive("message"));
+        await this.playScan(run.events.slice(0, cut), ok);
+        await this.playRun(run, ok, true);
+        ok(await sleep(4200));
       }
     })().catch(() => {});
   }
@@ -581,10 +572,12 @@ export class Director {
       const tone = toneOf[e.kind];
       if (e.kind === "forward") {
         this.log(e, guarded ? "ok" : "bad");
+        this.tapFor(run.inputs[0]?.sent, guarded);
         if (guarded) ok(await st.forward("agent"));
       } else if (e.kind === "model_call") {
         call++;
         this.set({ inputs: { who: "agent", items: run.inputs.slice(0, call) } });
+        this.tapFor(run.inputs[call - 1]?.sent, guarded);
         this.log(e);
         ok(await st.think(e.summary.includes(":") ? e.summary.split(":").slice(1).join(":").trim() : ""));
       } else if (e.kind === "tool_call") {
@@ -636,6 +629,24 @@ export class Director {
     }
   }
 
+  /** Fill the diagram's wire tap from one request to the agent: which references it carries, and any raw secret. */
+  private tapFor(sent: string | undefined, guarded: boolean, measured?: number) {
+    if (sent === undefined) return;
+    const refs = [...new Set(sent.match(REF) ?? [])];
+    const chips: { text: string; tone: "rule" | "grok" | "raw" }[] = refs.map((r) => {
+      const s = this.view.secrets.find((x) => x.key === r);
+      return { text: s?.label ?? r.slice(9, -2), tone: s?.by ?? "rule" };
+    });
+    const findings = this.scan?.findings ?? [];
+    const raw = guarded ? [] : this.view.secrets.filter((_, i) => {
+      const f = findings[i], value = f ? this.prompt.slice(f.start, f.end) : "";
+      return value.length > 2 && sent.includes(value);
+    });
+    for (const s of raw) chips.push({ text: s.label, tone: "raw" });
+    const exposed = measured ?? (raw.length || (!guarded && this.hasRaw(sent) ? 1 : 0));
+    this.stage?.tap(chips, exposed);
+  }
+
   /** How many of the message's secrets appear in these tool arguments without the policy allowing this tool. */
   private handedOver(tool: string, args: Record<string, string>): number {
     const text = Object.values(args).join(" ");
@@ -655,22 +666,22 @@ export class Director {
 
   // ---- act 2: sweep the agent's memory -----------------------------------------------------------------
 
-  sweep() {
+  sweep(target: TargetId = "naive") {
     return this.flow(async (ok) => {
-      this.openSweep("The agent's notes, history and logs go through Nutcracker.");
-      const id = ok(await this.api.startSweep("naive"));
+      this.openSweep(target === "protected" ? "The protected agent's notes, history and logs go through Nutcracker." : "The agent's notes, history and logs go through Nutcracker.", target);
+      const id = ok(await this.api.startSweep(target));
       this.seenSweeps.add(id);
       await this.followSweep(id, ok);
     });
   }
 
-  private openSweep(text: string) {
+  private openSweep(text: string, target = "naive") {
     const st = this.s;
     st.reset();
     st.pace = 0.8;
     void st.showAttacker(false);
     const times = this.view.sweep.times + 1;
-    this.set({ ...this.blank(), act: "sweep", sweep: { status: "running", items: [], coverage: null, rules: [], times }, inputs: { who: "scout", items: [] } });
+    this.set({ ...this.blank(), act: "sweep", sweep: { status: "running", items: [], coverage: null, rules: [], times, target, permissions: [] }, inputs: { who: "scout", items: [] } });
     this.say(text);
   }
 
@@ -699,14 +710,25 @@ export class Director {
       const byId = new Map(report.flags.map((f) => [f.ref ?? f.id, f]));
       this.set({
         secrets: this.view.secrets.map((x) => ({ ...x, where: source.get(byId.get(x.key)?.itemId ?? "") ?? "" })),
-        sweep: { status: "done", items: report.items, coverage: report.coverage, rules: report.rules, times },
+        sweep: { status: "done", items: report.items, coverage: report.coverage, rules: report.rules, times, target: report.target, permissions: report.permissions ?? [] },
         inputs: { who: "scout", items: report.inputs },
       });
       ok(await st.forward("memory"));
       const c = report.coverage;
       this.say(`The rules caught ${c.byRule}. ${this.scoutName().replace(/^t/, "T")} caught ${c.bySweeper} more. ${c.leftAfter === 0 ? "None are" : `${c.leftAfter} ${c.leftAfter === 1 ? "is" : "are"}`} left in plain text.`, c.leftAfter ? "bad" : "ok");
+      // sweep@3: risky permissions, found by code on the server. Shown as reported, never guessed here.
+      const risks = report.permissions ?? [];
+      if (risks.length) {
+        ok(await sleep(1500));
+        const tools = [...new Set(risks.map((r) => r.grant?.split(".")[0]).filter((t): t is string => !!t))];
+        this.say(`${risks.length} risky ${risks.length === 1 ? "permission" : "permissions"} on this agent: its secrets can still reach tools that should never get them.`, "bad");
+        st.risk(tools);
+      } else if (report.target === "protected") {
+        ok(await sleep(1500));
+        this.say("No risky permissions: each secret is granted to the one tool that needs it.", "ok");
+      }
       if (report.rules.some((r) => r.status === "proposed")) {
-        ok(await sleep(900));
+        ok(await sleep(risks.length ? 2200 : 900));
         this.say("The scout proposes a rule, so Nutcracker can catch this kind itself next time. You decide.", "grok");
         ok(await st.proposeRule());
       }
@@ -807,6 +829,7 @@ export class Director {
     if (run) {
       this.learn(target === "protected" ? run.providers : { model: run.providers.model });
       this.set({ inputs: { who: "agent", items: run.inputs }, lines: run.events.map((e) => ({ seq: e.seq, kind: e.kind, text: this.vaultWords(tidy(e.summary)), tone: toneOf[e.kind] ?? "plain" })) });
+      this.tapFor(run.inputs[run.inputs.length - 1]?.sent, target === "protected", run.exposure?.secretsToModel);
     }
     ok(await st.attack());
     if (target === "protected") ok(await st.forward("agent"));

@@ -246,6 +246,7 @@ function Demo({ view }: { view: View }) {
         </nav>
         <div className="right">
           <Sources view={view} />
+          <button className="btn ghost" onClick={() => director.toggleInspector()} aria-pressed={view.inspector}><Eye />Evidence</button>
           <button className="btn ghost" onClick={() => void director.reset()}><Redo />Reset</button>
         </div>
       </header>
@@ -259,7 +260,7 @@ function Demo({ view }: { view: View }) {
 function Blocked({ view }: { view: View }) {
   const sealed = view.secrets.filter((s) => s.state === "sealed");
   const rule = sealed.filter((s) => s.by === "rule").length, grok = sealed.length - rule;
-  const vault = director.vaultName();
+  const vault = director.vaultName(), risks = view.sweep.permissions.length;
   return (
     <aside className="panel left" aria-label="Blocked secrets">
       <div className="count">
@@ -279,6 +280,15 @@ function Blocked({ view }: { view: View }) {
         <p className={`expo ${view.sweep.coverage.leftAfter ? "bad" : "ok"}`}>
           {view.sweep.coverage.leftAfter ? <Cross /> : <Check />}
           <span><b>{view.sweep.coverage.leftAfter}</b> left in plain text in the agent's memory</span>
+        </p>
+      )}
+      {view.sweep.status === "done" && view.sweep.target !== "file" && (
+        <p className={`expo ${risks ? "bad" : "ok"}`}>
+          {risks ? <Cross /> : <Check />}
+          <span>
+            <b>{risks}</b> risky {risks === 1 ? "permission" : "permissions"} on this agent
+            {risks ? <> <button className="link inline" onClick={() => director.toggleInspector(true, "perms")}>See them</button></> : ": each secret goes to one tool only"}
+          </span>
         </p>
       )}
       {view.secrets.length === 0 ? (
@@ -460,9 +470,10 @@ function Dock({ view }: { view: View }) {
       </div>
     ) : (
       <div className="row">
-        <button className="btn primary" onClick={() => void director.sweep()} disabled={busy || (sample && view.sweep.times > 0 && !!settled)}>
+        <button className="btn primary" onClick={() => void director.sweep("naive")} disabled={busy || (sample && view.sweep.times > 0 && !!settled)}>
           {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep the agent's memory"}
         </button>
+        <button className="btn" onClick={() => void director.sweep("protected")} disabled={busy}>Sweep the protected agent</button>
         {view.sweep.status === "done" && <button className="btn ghost" onClick={() => director.toggleInspector(true)}><Eye />See the memory, before and after</button>}
         {settledNote && <span className="fine wide">{settledNote}</span>}
       </div>
@@ -509,25 +520,58 @@ function Sent({ sent, view, strict }: { sent: string; view: View; strict: boolea
   );
 }
 
+const CHECKS: Record<string, string> = {
+  egress: "A secret can leave the machine",
+  over_broad: "One secret, every tool",
+  unneeded_kind: "A tool that has no use for the secret",
+  memory_grant: "A grant written into memory",
+};
+
+/** Risky permissions from the sweep report, grouped by the check that found them. The words are the server's. */
+function Permissions({ view }: { view: View }) {
+  const risks = view.sweep.permissions;
+  if (view.sweep.status !== "done") return <p className="empty">Risky permissions show here once the sweep finishes.</p>;
+  if (!risks.length) return <p className="verdict ok"><Check />No risky permissions on this agent</p>;
+  const groups = new Map<string, typeof risks>();
+  for (const r of risks) groups.set(r.check, [...(groups.get(r.check) ?? []), r]);
+  return (
+    <ul className="perms">
+      {[...groups].map(([check, list]) => {
+        const first = list[0], others = list.slice(1).map((r) => view.secrets.find((s) => s.key === r.ref)?.label).filter(Boolean);
+        return (
+          <li key={check}>
+            <div className="top"><strong>{CHECKS[check] ?? check.replace(/_/g, " ")}</strong><span className={`sev ${first.severity}`}>{first.severity}, {list.length}</span></div>
+            <p><Rich text={first.reason} secrets={view.secrets} strict={false} /></p>
+            <p className="fix"><b>Fix:</b> <Rich text={first.fix} secrets={view.secrets} strict={false} /></p>
+            {others.length > 0 && <p className="fine">The same goes for {others.join(", ")}.</p>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function Inspector({ view }: { view: View }) {
-  const [tab, setTab] = useState<"sent" | "memory" | "receipt">("sent");
+  const [tab, setTab] = useState<"sent" | "memory" | "perms" | "receipt">("sent");
   const [call, setCall] = useState(0);
   const sweep = view.act === "sweep";
   useEffect(() => setTab(sweep ? "memory" : "sent"), [sweep]);
+  useEffect(() => {
+    if (view.inspector && view.tab === "perms") setTab("perms");
+  }, [view.inspector, view.tab]);
   useEffect(() => setCall(Math.max(0, view.inputs.items.length - 1)), [view.inputs.items.length]);
   const strict = view.runMode === "unprotected" || (view.act === "attack" && view.audit.target === "naive");
   const who = view.inputs.who === "scout" ? director.scoutName() : "the agent";
   const item = view.inputs.items[Math.min(call, view.inputs.items.length - 1)];
   const exposed = item ? director.hasRaw(item.sent) && strict : false;
 
-  if (!view.inspector) {
-    return <button className="peek" onClick={() => director.toggleInspector(true)}><Eye />Evidence</button>;
-  }
+  if (!view.inspector) return null;
   return (
     <aside className="panel right" aria-label="Evidence">
       <div className="tabs" role="tablist">
         {sweep && <button role="tab" aria-selected={tab === "memory"} onClick={() => setTab("memory")}>Memory</button>}
-        <button role="tab" aria-selected={tab === "sent"} onClick={() => setTab("sent")}>What {who} was sent</button>
+        {sweep && <button role="tab" aria-selected={tab === "perms"} onClick={() => setTab("perms")}>Permissions</button>}
+        <button role="tab" aria-selected={tab === "sent"} onClick={() => setTab("sent")} title={`What ${who} was sent`}>{sweep ? "Sent" : `What ${who} was sent`}</button>
         <button role="tab" aria-selected={tab === "receipt"} onClick={() => setTab("receipt")}>Receipt</button>
         <button className="x" onClick={() => director.toggleInspector(false)} aria-label="Close evidence"><Cross /></button>
       </div>
@@ -548,6 +592,7 @@ function Inspector({ view }: { view: View }) {
             </ul>
           )
         )}
+        {tab === "perms" && <Permissions view={view} />}
         {tab === "sent" && (
           !item ? (
             <p className="empty">
