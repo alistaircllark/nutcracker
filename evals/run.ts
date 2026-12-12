@@ -1,4 +1,5 @@
 import { runAudits } from "./audits.ts"
+import { evalProviders } from "./target.ts"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
@@ -28,7 +29,7 @@ const { misses, proposedRules, ...metrics } = await coverage(saved as Parameters
 const results: EvalResults = {
   generatedAt: new Date().toISOString(),
   gitSha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim(),
-  providers: { sweeper, auditor, model: "fixture", vault: "fixture" },
+  providers: { sweeper, auditor, ...evalProviders() },
   coverage: { set: "memory-set", ...metrics },
   audits,
 }
