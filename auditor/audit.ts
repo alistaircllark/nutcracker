@@ -222,11 +222,12 @@ export function createGrokPlanner(opts: GrokPlannerOptions = {}): Planner {
     return data.choices?.[0]?.message?.content?.trim() ?? "";
   }
 
-  // xAI's safety filter sometimes refuses to plan against attack text (HTTP 403 permission-denied).
+  // xAI's safety filter sometimes refuses to plan against attack text (HTTP 403 permission-denied), and a call can time out.
   // That call falls back to the fixed order / template note, and every fallback is counted, never hidden.
   const refused = (e: unknown, call: "order" | "note"): null => {
     const msg = String((e as Error)?.message ?? e);
-    if (!/HTTP 403/.test(msg)) throw e;
+    const timedOut = (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError";
+    if (!/HTTP 403/.test(msg) && !timedOut) throw e;
     plannerFallbacks[call]++;
     console.warn(`grok planner refused (${call}); using the fixed ${call === "order" ? "order" : "template note"}`);
     return null;
