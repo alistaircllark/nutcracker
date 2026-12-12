@@ -119,12 +119,7 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
       const f = y.flag;
       const item = byItem.get(f.itemId);
       const taken = pending.get(f.itemId) ?? [];
-      const why = !item ? "unknown item"
-        : !(Number.isInteger(f.start) && Number.isInteger(f.end) && f.start >= 0 && f.end <= item.text.length && f.start < f.end) ? "span out of range"
-        : !item.text.slice(f.start, f.end).trim() ? "empty span"
-        : insideRef(item.text, f.start, f.end) || overlapsRef(item.text, f.start, f.end) ? "span touches an existing ref"
-        : taken.some((t) => f.start < t.end && t.start < f.end) ? "overlaps another flag"
-        : null;
+      const why = flagProblem(item?.text, f, taken);
       if (why) {
         // Failed: nothing sealed, nothing rewritten. The label and reason come from the model; keep them short.
         report.flags.push({ id: `flag_${++flagN}`, itemId: f.itemId, start: Math.max(0, f.start | 0), end: Math.max(0, f.end | 0),
@@ -180,6 +175,20 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
   } finally {
     secrets.length = 0; // drop plaintext
   }
+}
+
+/**
+ * Why a sweeper flag can't be sealed, or null if it can: the span must be in range, non-empty, clear of every
+ * existing ref, and clear of the flags already accepted. A failed flag is never guessed or repaired.
+ * Shared by the memory sweep and the prompt scan (api@2), so both validate the same way.
+ */
+export function flagProblem(text: string | undefined, f: { start: number; end: number }, taken: { start: number; end: number }[]): string | null {
+  return text === undefined ? "unknown item"
+    : !(Number.isInteger(f.start) && Number.isInteger(f.end) && f.start >= 0 && f.end <= text.length && f.start < f.end) ? "span out of range"
+    : !text.slice(f.start, f.end).trim() ? "empty span"
+    : insideRef(text, f.start, f.end) || overlapsRef(text, f.start, f.end) ? "span touches an existing ref"
+    : taken.some((t) => f.start < t.end && t.start < f.end) ? "overlaps another flag"
+    : null;
 }
 
 /** A sealed value as the report shows it: bullets only, no characters revealed. */

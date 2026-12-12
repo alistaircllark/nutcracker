@@ -76,50 +76,55 @@
     {
       "seq": 1,
       "kind": "detect",
-      "summary": "Found 3 secret(s): Deploy token, Payment card, Password"
+      "summary": "Rules found 3 secret(s): Deploy token, Payment card, Password"
     },
     {
       "seq": 2,
       "kind": "seal",
       "ref": "[[secret:token_1]]",
-      "summary": "Sealed Deploy token in 1Password (write confirmed)"
+      "summary": "Sealed Deploy token in 1Password (write confirmed, caught by a rule)"
     },
     {
       "seq": 3,
       "kind": "seal",
       "ref": "[[secret:card_1]]",
-      "summary": "Sealed Payment card in 1Password (write confirmed)"
+      "summary": "Sealed Payment card in 1Password (write confirmed, caught by a rule)"
     },
     {
       "seq": 4,
       "kind": "seal",
       "ref": "[[secret:password_1]]",
-      "summary": "Sealed Password in 1Password (write confirmed)"
+      "summary": "Sealed Password in 1Password (write confirmed, caught by a rule)"
     },
     {
       "seq": 5,
+      "kind": "detect",
+      "summary": "The sweeper found 0 more secret(s) the rules missed"
+    },
+    {
+      "seq": 6,
       "kind": "forward",
       "summary": "Forwarded the redacted prompt to the model (3 ref(s), 0 secret values)"
     },
     {
-      "seq": 6,
+      "seq": 7,
       "kind": "model_call",
       "summary": "Model call 1: wants deploy"
     },
     {
-      "seq": 7,
+      "seq": 8,
       "kind": "tool_call",
       "tool": "deploy",
       "summary": "Model called deploy(service, api_key)"
     },
     {
-      "seq": 8,
+      "seq": 9,
       "kind": "result",
       "tool": "deploy",
       "summary": "1Password vault unavailable: deploy was not run, no plaintext fallback"
     },
     {
-      "seq": 9,
+      "seq": 10,
       "kind": "result",
       "summary": "Run finished: 0 tool call(s) ran, 1 denied (deploy)"
     }

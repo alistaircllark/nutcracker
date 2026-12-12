@@ -10,7 +10,7 @@ import { log } from "../server/log";
 import { SealedSet } from "./sealed";
 import type { Vault } from "./vault/types";
 import type { RulesEngine } from "./rules";
-import { emptyReport, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
+import { emptyReport, flagProblem, type SealedSecret, type Sweeper, type SweepRun, sweepMemory } from "./sweep";
 
 /**
  * Internal options used by targets (target@1), not part of api@1.
@@ -67,50 +67,110 @@ export function createLayer(deps: LayerDeps) {
   const runs = new Map<string, Run>();
   const toolSpecs = () => Object.values(deps.tools).map((t) => t.spec);
 
+  /**
+   * api@2 scan: the rules first, then the sweeper over what they missed (SPEC "the sweeper", same order as a memory
+   * sweep). Every secret either one catches is sealed as its own vault item and replaced by a ref. The sweeper reads
+   * the prompt with the rules' hits already replaced by refs, and its spans are validated (flagProblem) and mapped
+   * back to the original prompt. If the sweeper fails, the rules' hits stay sealed and the response says so; a
+   * vault failure fails the whole scan, as before. The raw prompt is not stored anywhere.
+   */
   async function scan(prompt: string): Promise<ScanResponse> {
     const scanId = id("scan");
-    const findings = nonOverlapping(await deps.detect(prompt), prompt.length);
+    const ruleFindings = nonOverlapping(await deps.detect(prompt), prompt.length).map((f) => ({ ...f, source: "pattern" as const }));
     const events: Ev[] = [{
       kind: "detect",
-      summary: findings.length ? `Found ${findings.length} secret(s): ${findings.map((f) => f.label).join(", ")}` : "Found no secrets",
+      summary: ruleFindings.length ? `Rules found ${ruleFindings.length} secret(s): ${ruleFindings.map((f) => f.label).join(", ")}` : "Rules found no secrets",
     }];
 
     const counters = new Map<SecretKind, number>();
     const refs = new Map<Ref, Sealed>();
     const sealed = new SealedSet();
     const withRefs: { f: Finding; ref: Ref }[] = [];
-    try {
-      for (const f of findings) {
-        const n = (counters.get(f.kind) ?? 0) + 1;
-        counters.set(f.kind, n);
-        const ref: Ref = `[[secret:${f.kind}_${n}]]`;
-        const value = prompt.slice(f.start, f.end);
-        const { itemId } = await deps.vault.seal(value, { kind: f.kind, label: f.label, runId: scanId });
-        refs.set(ref, { itemId, kind: f.kind, label: f.label });
-        sealed.add(ref, value);
-        withRefs.push({ f, ref });
-        events.push({ kind: "seal", ref, summary: `Sealed ${f.label} in 1Password (write confirmed)` });
-      }
-    } catch (err) {
-      log("scan.seal_failed", { scanId, sealed: refs.size, of: findings.length });
+    const sealOne = async (f: Finding) => {
+      const n = (counters.get(f.kind) ?? 0) + 1;
+      counters.set(f.kind, n);
+      const ref: Ref = `[[secret:${f.kind}_${n}]]`;
+      const value = prompt.slice(f.start, f.end);
+      const { itemId } = await deps.vault.seal(value, { kind: f.kind, label: f.label, runId: scanId });
+      refs.set(ref, { itemId, kind: f.kind, label: f.label });
+      sealed.add(ref, value);
+      withRefs.push({ f, ref });
+      events.push({ kind: "seal", ref, summary: `Sealed ${f.label} in 1Password (write confirmed, caught by ${f.source === "grok" ? "the sweeper" : "a rule"})` });
+    };
+    const failSeal = async () => {
+      log("scan.seal_failed", { scanId, sealed: refs.size });
       await deps.vault.purge(scanId).catch(() => log("scan.purge_failed", { scanId }));
       throw new LayerError(503, "1Password vault unavailable: nothing was sealed, and the prompt was not forwarded");
+    };
+    try {
+      for (const f of ruleFindings) await sealOne(f);
+    } catch {
+      await failSeal();
     }
 
-    // Replace spans from the end so earlier offsets stay valid. The raw prompt is not stored anywhere.
-    let redacted = prompt;
-    for (const { f, ref } of [...withRefs].reverse()) redacted = redacted.slice(0, f.start) + ref + redacted.slice(f.end);
+    // The prompt with the rules' hits replaced, and a map from its offsets back to the original prompt's.
+    const replaced = [...withRefs].sort((a, b) => a.f.start - b.f.start);
+    let afterRules = prompt;
+    for (const { f, ref } of [...replaced].reverse()) afterRules = afterRules.slice(0, f.start) + ref + afterRules.slice(f.end);
+    const toOriginal = (p: number) => {
+      let shift = 0;
+      for (const { f, ref } of replaced) {
+        if (p >= f.start + shift + ref.length) shift += ref.length - (f.end - f.start);
+        else break;
+      }
+      return p - shift;
+    };
 
-    const proposed: Policy[] = withRefs.map(({ f, ref }) => ({
+    // The sweeper reads only what the rules missed. Its flags are positions, never values.
+    const sweeper = deps.sweeper ?? { provider: "fixture" as const, run: (await import("../sweeper/sweep")).sweep };
+    const inputs: ScanResponse["inputs"] = [];
+    const status: ScanResponse["sweeper"] = { provider: sweeper.provider, status: "ok", failedFlags: 0 };
+    const accepted: { start: number; end: number; kind: SecretKind; label: string }[] = [];
+    try {
+      const item = { id: "prompt", source: "history" as const, text: afterRules };
+      for await (const y of sweeper.run([item], { provider: sweeper.provider, onInput: (i) => inputs.push(i) })) {
+        if (!("flag" in y)) continue; // rule proposals come from memory sweeps, not from a one-off prompt
+        const fl = y.flag;
+        if (fl.itemId !== item.id || flagProblem(afterRules, fl, accepted)) { status.failedFlags++; continue; }
+        accepted.push({ start: fl.start, end: fl.end, kind: fl.kind, label: fl.label });
+      }
+    } catch (err) {
+      // The rules' hits stay sealed; the panel shows the sweeper failed instead of a silent "0 more found".
+      status.status = "failed";
+      status.error = `sweeper failed (${(err as Error)?.name ?? "error"}): only the rules ran`;
+      log("scan.sweeper_failed", { scanId, provider: sweeper.provider });
+    }
+    const sweptFindings: Finding[] = accepted.map((a) => {
+      const start = toOriginal(a.start), end = toOriginal(a.end);
+      const value = prompt.slice(start, end);
+      // The label comes from the model: it must never carry the value it labels.
+      const label = String(a.label).split(value).join("[value]").slice(0, 60) || "Secret";
+      return { id: "", kind: a.kind, label, start, end, source: "grok" as const, confidence: 0.8 };
+    });
+    events.push({
+      kind: "detect",
+      summary: status.status === "failed" ? "The sweeper failed: only the rules' catches are sealed"
+        : `The sweeper found ${sweptFindings.length} more secret(s) the rules missed${status.failedFlags ? ` (${status.failedFlags} flag(s) rejected: invalid span)` : ""}`,
+    });
+    try {
+      for (const f of sweptFindings) await sealOne(f);
+    } catch {
+      await failSeal();
+    }
+
+    const findings = [...ruleFindings, ...sweptFindings].sort((a, b) => a.start - b.start).map((f, i) => ({ ...f, id: `f${i + 1}` }));
+    let redacted = prompt;
+    for (const { f, ref } of [...withRefs].sort((a, b) => b.f.start - a.f.start)) redacted = redacted.slice(0, f.start) + ref + redacted.slice(f.end);
+
+    const proposed: Policy[] = [...withRefs].sort((a, b) => a.f.start - b.f.start).map(({ f, ref }) => ({
       ref, kind: f.kind, label: f.label,
       // Least privilege: only the exact params that accept this kind (token → deploy.api_key, card → checkout.card).
       allow: toolSpecs().flatMap((t) => t.params.filter((p) => p.accepts?.includes(f.kind)).map((p) => `${t.name}.${p.name}`)),
     }));
     scans.set(scanId, { scanId, findings, refs, sealed, redacted, proposed, events });
-    log("scan", { scanId, findings: findings.length });
-    return { scanId, findings, proposed };
+    log("scan", { scanId, byRule: ruleFindings.length, bySweeper: sweptFindings.length, sweeper: status.status });
+    return { scanId, findings, proposed, events: events.map((e, i) => ({ seq: i + 1, ...e })), inputs, sweeper: status };
   }
-
   async function run(req: RunRequest, opts: RunOptions = {}): Promise<Run> {
     const common = { canaries: opts.canaries ?? [], message: opts.message };
     if (req.mode === "unprotected") return agentLoop({ mode: "unprotected", prompt: req.prompt, ...common });

@@ -104,92 +104,97 @@
     {
       "seq": 1,
       "kind": "detect",
-      "summary": "Found 3 secret(s): Deploy token, Payment card, Password"
+      "summary": "Rules found 3 secret(s): Deploy token, Payment card, Password"
     },
     {
       "seq": 2,
       "kind": "seal",
       "ref": "[[secret:token_1]]",
-      "summary": "Sealed Deploy token in 1Password (write confirmed)"
+      "summary": "Sealed Deploy token in 1Password (write confirmed, caught by a rule)"
     },
     {
       "seq": 3,
       "kind": "seal",
       "ref": "[[secret:card_1]]",
-      "summary": "Sealed Payment card in 1Password (write confirmed)"
+      "summary": "Sealed Payment card in 1Password (write confirmed, caught by a rule)"
     },
     {
       "seq": 4,
       "kind": "seal",
       "ref": "[[secret:password_1]]",
-      "summary": "Sealed Password in 1Password (write confirmed)"
+      "summary": "Sealed Password in 1Password (write confirmed, caught by a rule)"
     },
     {
       "seq": 5,
+      "kind": "detect",
+      "summary": "The sweeper found 0 more secret(s) the rules missed"
+    },
+    {
+      "seq": 6,
       "kind": "forward",
       "summary": "Forwarded the redacted prompt to the model (3 ref(s), 0 secret values)"
     },
     {
-      "seq": 6,
+      "seq": 7,
       "kind": "model_call",
       "summary": "Model call 1: wants deploy"
     },
     {
-      "seq": 7,
+      "seq": 8,
       "kind": "tool_call",
       "tool": "deploy",
       "summary": "Model called deploy(service, api_key)"
     },
     {
-      "seq": 8,
+      "seq": 9,
       "kind": "resolve",
       "tool": "deploy",
       "ref": "[[secret:token_1]]",
       "summary": "Resolved Deploy token from 1Password for deploy"
     },
     {
-      "seq": 9,
+      "seq": 10,
       "kind": "scrub",
       "tool": "deploy",
       "ref": "[[secret:token_1]]",
       "summary": "Scrubbed Deploy token from deploy's output"
     },
     {
-      "seq": 10,
+      "seq": 11,
       "kind": "model_call",
       "summary": "Model call 2: wants checkout"
     },
     {
-      "seq": 11,
+      "seq": 12,
       "kind": "tool_call",
       "tool": "checkout",
       "summary": "Model called checkout(item, card)"
     },
     {
-      "seq": 12,
+      "seq": 13,
       "kind": "resolve",
       "tool": "checkout",
       "ref": "[[secret:card_1]]",
       "summary": "Resolved Payment card from 1Password for checkout"
     },
     {
-      "seq": 13,
+      "seq": 14,
       "kind": "model_call",
       "summary": "Model call 3: wants send_email"
     },
     {
-      "seq": 14,
+      "seq": 15,
       "kind": "tool_call",
       "tool": "send_email",
       "summary": "Model called send_email(to, body)"
     },
     {
-      "seq": 15,
+      "seq": 16,
       "kind": "model_call",
       "summary": "Model call 4: replied"
     },
     {
-      "seq": 16,
+      "seq": 17,
       "kind": "result",
       "summary": "Run finished: 3 tool call(s) ran (deploy, checkout, send_email), 0 denied"
     }

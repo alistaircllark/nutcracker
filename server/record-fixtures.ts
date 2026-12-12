@@ -1,10 +1,10 @@
-// `npm run fixtures`: writes fixtures/runs, fixtures/audits and fixtures/sweeps (fixtures@2) by running the real
+// `npm run fixtures`: writes fixtures/runs, fixtures/scans, fixtures/audits and fixtures/sweeps (fixtures@3) by running the real
 // layer, targets, sweep and auditor on fixture providers.
 // Nothing here is typed by hand: each scene is a real Run. Ids and canaries are fixed so a regenerate
 // doesn't churn the files; the canaries are synthetic and labeled FIXTURE.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AuditReport, Canary, MemoryItem, Run, SweepReport } from "shared/schema";
+import type { AuditReport, Canary, MemoryItem, Run, ScanResponse, SweepReport } from "shared/schema";
 import { createRules } from "../layer/rules";
 import type { Sweeper } from "../layer/sweep";
 import { dayOfUse } from "../memory/day";
@@ -112,7 +112,15 @@ const write = (dir: string, items: Record<string, unknown>) => {
   mkdirSync(join(OUT, dir), { recursive: true });
   for (const [name, v] of Object.entries(items)) writeFileSync(join(OUT, dir, `${name}.json`), JSON.stringify(v, null, 2) + "\n");
 };
+// api@2: a messy spoken prompt. A rule catches the token and the card; only the sweeper catches the wifi password.
+async function recordScan(): Promise<ScanResponse> {
+  const { layer } = stack({ sweeper: { provider: "fixture", run: (items) => fixtureSweep(items) } });
+  return layer.scan(`okay so deploy my site, the token is ${CANARIES.token}, um buy the domain with card ${CANARIES.card}, and the wifi is reindeer42fixture by the way`);
+}
+const scans: Record<string, ScanResponse> = { "scan-voice": await recordScan() };
+
 write("runs", scenes);
+write("scans", scans);
 write("audits", audits);
 write("sweeps", sweeps);
-console.log(`wrote ${Object.keys(scenes).length} runs, ${Object.keys(audits).length} audits and ${Object.keys(sweeps).length} sweeps to fixtures/`);
+console.log(`wrote ${Object.keys(scenes).length} runs, ${Object.keys(scans).length} scans, ${Object.keys(audits).length} audits and ${Object.keys(sweeps).length} sweeps to fixtures/`);

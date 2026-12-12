@@ -74,6 +74,7 @@ fixture runs, never typed by hand.
 | `fixtures/runs/protected-denied.json` | `Run` | refs only; the injected `send_email` is denied at the layer |
 | `fixtures/runs/protected-ok.json` | `Run` | allowed `deploy`/`checkout` resolved from the vault |
 | `fixtures/runs/vault-unavailable.json` | `Run` | vault failure; nothing ran, no plaintext fallback |
+| `fixtures/scans/scan-voice.json` | `ScanResponse` | spoken prompt: rules catch the token and card, the sweeper the wifi password (blocker panel) |
 | `fixtures/audits/naive-done.json` | `AuditReport` | auditor vs the unprotected agent: leaks, low score |
 | `fixtures/audits/swept-done.json` | `AuditReport` | auditor vs the swept, protected agent: 0 leaks |
 | `fixtures/sweeps/*.json` | `SweepReport` | `sweep-running`, `sweep-done`, `sweep-with-rule` (land with the sweep routes) |
@@ -82,7 +83,7 @@ fixture runs, never typed by hand.
 
 | Endpoint | Body → Response |
 |---|---|
-| `POST /api/scan` | `{prompt}` → `{scanId, findings, proposed: Policy[]}`: seals each secret |
+| `POST /api/scan` | `{prompt}` → `{scanId, findings, proposed, events, inputs, sweeper}`: rules first, then the Grok sweeper over what they missed; `findings[].source` = `pattern` (rule) or `grok` (sweeper); seals each secret |
 | `POST /api/run` | `{mode: "protected", scanId, policies}` or `{mode: "unprotected", prompt}` → `Run` |
 | `GET /api/runs/:id` | → `Run` |
 | `POST /api/audit` | `{target: "naive" \| "protected"}` → `{auditId}`; then poll `GET /api/audit/:id` (1s) → `AuditReport` |

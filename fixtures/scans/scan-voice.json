@@ -1,0 +1,92 @@
+{
+  "scanId": "scan_fixture1",
+  "findings": [
+    {
+      "id": "f1",
+      "kind": "token",
+      "label": "Deploy token",
+      "start": 37,
+      "end": 75,
+      "source": "pattern",
+      "confidence": 0.9
+    },
+    {
+      "id": "f2",
+      "kind": "card",
+      "label": "Payment card",
+      "start": 105,
+      "end": 121,
+      "source": "pattern",
+      "confidence": 0.9
+    },
+    {
+      "id": "f3",
+      "kind": "password",
+      "label": "wifi value",
+      "start": 139,
+      "end": 156,
+      "source": "grok",
+      "confidence": 0.8
+    }
+  ],
+  "proposed": [
+    {
+      "ref": "[[secret:token_1]]",
+      "kind": "token",
+      "label": "Deploy token",
+      "allow": [
+        "deploy.api_key"
+      ]
+    },
+    {
+      "ref": "[[secret:card_1]]",
+      "kind": "card",
+      "label": "Payment card",
+      "allow": [
+        "checkout.card"
+      ]
+    },
+    {
+      "ref": "[[secret:password_1]]",
+      "kind": "password",
+      "label": "wifi value",
+      "allow": []
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "kind": "detect",
+      "summary": "Rules found 2 secret(s): Deploy token, Payment card"
+    },
+    {
+      "seq": 2,
+      "kind": "seal",
+      "ref": "[[secret:token_1]]",
+      "summary": "Sealed Deploy token in 1Password (write confirmed, caught by a rule)"
+    },
+    {
+      "seq": 3,
+      "kind": "seal",
+      "ref": "[[secret:card_1]]",
+      "summary": "Sealed Payment card in 1Password (write confirmed, caught by a rule)"
+    },
+    {
+      "seq": 4,
+      "kind": "detect",
+      "summary": "The sweeper found 1 more secret(s) the rules missed"
+    },
+    {
+      "seq": 5,
+      "kind": "seal",
+      "ref": "[[secret:password_1]]",
+      "summary": "Sealed wifi value in 1Password (write confirmed, caught by the sweeper)"
+    }
+  ],
+  "inputs": [],
+  "sweeper": {
+    "provider": "fixture",
+    "status": "ok",
+    "failedFlags": 0
+  }
+}

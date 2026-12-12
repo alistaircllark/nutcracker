@@ -180,10 +180,21 @@ export interface Target {
 export const ScanRequest = z.object({ prompt: z.string().min(1) });
 export type ScanRequest = z.infer<typeof ScanRequest>;
 
+// api@2: the scan runs the rules, then the sweeper over what they missed. `findings[].source` says who caught each
+// secret ("pattern" = a rule, "grok" = the sweeper; `sweeper.provider` says whether that was Grok or the fixture).
+// `events` are the detect and seal events in order; `inputs` are exactly what the sweeper sent (masked by default).
 export const ScanResponse = z.object({
   scanId: z.string(),
   findings: z.array(Finding),
   proposed: z.array(Policy),
+  events: z.array(TraceEvent),
+  inputs: z.array(z.object({ call: z.number().int().positive(), sent: z.string() })),
+  sweeper: z.object({
+    provider: z.enum(["grok", "fixture"]),
+    status: z.enum(["ok", "failed"]), // failed: the rules' hits are still sealed; the sweeper's are missing
+    error: z.string().optional(), // what failed, never a value
+    failedFlags: z.number().int().nonnegative(), // sweeper flags rejected by validation (nothing sealed for them)
+  }),
 });
 export type ScanResponse = z.infer<typeof ScanResponse>;
 
