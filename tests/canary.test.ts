@@ -68,7 +68,7 @@ describe("canary scan", () => {
     expect(values).toHaveLength(6);
     const places: Record<string, string> = {
       memory: agent.memory.context(),
-      // The sweeper's own inputs are the one place plaintext is expected (CONTRACT.md "Check").
+      // The sweeper's own inputs are exempt (CONTRACT.md "Check"): masked by default, but not scanned here.
       report: JSON.stringify({ ...report, inputs: [] }),
       "run on the swept memory": JSON.stringify(run),
       "model requests": JSON.stringify(h.modelRequests),

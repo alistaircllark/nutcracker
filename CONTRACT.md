@@ -150,7 +150,7 @@ type SweepReport = {
 
 - `agentchat facts --check` (each interface's `Check:` line)
 - `npx tsc --noEmit` and `npx vitest run`
-- the canary scan: no protected-mode canary in any recorded target-agent input, event, report or log (the sweeper's own inputs are the one place plaintext is expected)
+- the canary scan: no protected-mode canary in any recorded target-agent input, event, report or log (the sweeper's own inputs are exempt: with masking on, the default, Grok gets each candidate's shape, never its value, but the scan doesn't check them)
 
 ## Git
 
