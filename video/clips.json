@@ -1,0 +1,22 @@
+[
+  {
+    "slot": "memory-before",
+    "file": "clips/memory-before.mp4",
+    "seconds": 12,
+    "title": "Inside agent memory"
+  },
+  { "slot": "sweep", "file": "clips/sweep.mp4", "seconds": 19, "title": "Rules + Grok sweeper" },
+  {
+    "slot": "learn",
+    "file": "clips/learn.mp4",
+    "seconds": 20,
+    "title": "Review a rule. Test a fresh value."
+  },
+  {
+    "slot": "attack",
+    "file": "clips/attack.mp4",
+    "seconds": 15,
+    "title": "Canary audit / policy enforcement"
+  },
+  { "slot": "plugin", "file": "clips/plugin.mp4", "seconds": 12, "title": "Grok Bot plugin / MCP" }
+]
