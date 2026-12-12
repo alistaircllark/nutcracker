@@ -1,0 +1,127 @@
+// The site's two sources of truth: the live server (default) and the recorded fixtures (only when the server is
+// down, and always labelled). Nothing in the UI is typed by hand: every number and event comes through here.
+import type { AuditReport, Policy, Rule, Run, ScanResponse, SweepReport } from "../../shared/schema";
+
+export class ApiError extends Error {
+  constructor(public code: "offline" | "http", message: string) {
+    super(message);
+  }
+}
+
+const OFFLINE = "Can't reach the Nutcracker server. Start it with `npm run dev`, then press Reset.";
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, body === undefined
+      ? { cache: "no-store" }
+      : { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError("offline", OFFLINE);
+  }
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    // Vite answers with a non-JSON error page when nothing is listening on :8787.
+    throw new ApiError("offline", OFFLINE);
+  }
+  if (!res.ok) {
+    const said = (data as { error?: string } | null)?.error;
+    throw new ApiError("http", said ? `The server said: ${said}.` : `The server answered ${res.status}.`);
+  }
+  return data as T;
+}
+
+export type RunRequest = { mode: "protected"; scanId: string; policies: Policy[] } | { mode: "unprotected"; prompt: string };
+export type TargetId = "naive" | "protected";
+
+export type Api = {
+  kind: "live" | "sample";
+  scan(prompt: string): Promise<ScanResponse>;
+  run(req: RunRequest): Promise<Run>;
+  getRun(id: string): Promise<Run | undefined>;
+  startSweep(target: TargetId): Promise<string>;
+  getSweep(id: string): Promise<SweepReport>;
+  decideRule(id: string, action: "approve" | "reject"): Promise<Rule>;
+  startAudit(target: TargetId): Promise<string>;
+  getAudit(id: string): Promise<AuditReport>;
+  reset(): Promise<void>;
+};
+
+export const live: Api = {
+  kind: "live",
+  scan: (prompt) => call("/api/scan", { prompt }),
+  run: (req) => call("/api/run", req),
+  getRun: (id) => call<Run>(`/api/runs/${encodeURIComponent(id)}`).catch(() => undefined),
+  startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target })).sweepId,
+  getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
+  decideRule: (id, action) => call(`/api/rules/${encodeURIComponent(id)}`, { action }),
+  startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target })).auditId,
+  getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
+  reset: async () => void (await call("/api/demo", { action: "reset" })),
+};
+
+/** True when the real server answers. An unknown run id is a 404 with a JSON body: that still means "up". */
+export async function reachable(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/runs/ping", { cache: "no-store" });
+    const data = (await res.json()) as { error?: string };
+    return typeof data?.error === "string" || res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---- recorded fixtures ---------------------------------------------------------------------------------
+
+const files = import.meta.glob("../../fixtures/*/*.json", { eager: true, import: "default" }) as Record<string, unknown>;
+export function fixture<T>(name: string): T {
+  const f = files[`../../fixtures/${name}.json`];
+  if (!f) throw new ApiError("http", `The recorded sample "${name}" is missing from fixtures/.`);
+  return structuredClone(f) as T;
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export const sample: Api = {
+  kind: "sample",
+  // The recorded protected run carries its own scan (detect + seal events), so the scan step replays that part.
+  async scan() {
+    await pause(250);
+    const run = fixture<Run>("runs/protected-denied");
+    const cut = run.events.findIndex((e) => e.kind === "forward");
+    return {
+      scanId: "recorded", findings: run.findings, proposed: run.policies, inputs: [],
+      events: cut < 0 ? run.events : run.events.slice(0, cut),
+      sweeper: { provider: "fixture", status: "ok", failedFlags: 0 },
+    };
+  },
+  async run(req) {
+    await pause(250);
+    return fixture<Run>(req.mode === "protected" ? "runs/protected-denied" : "runs/unprotected-leak");
+  },
+  async getRun() {
+    return undefined;
+  },
+  async startSweep() {
+    return "recorded";
+  },
+  async getSweep() {
+    await pause(250);
+    return fixture<SweepReport>("sweeps/sweep-with-rule");
+  },
+  async decideRule(id, action) {
+    const rule = fixture<SweepReport>("sweeps/sweep-with-rule").rules.find((r) => r.id === id);
+    if (!rule) throw new ApiError("http", "That rule is not in the recorded sample.");
+    return { ...rule, status: action === "approve" ? "approved" : "rejected" };
+  },
+  async startAudit(target) {
+    return target;
+  },
+  async getAudit(id) {
+    await pause(250);
+    return fixture<AuditReport>(id === "naive" ? "audits/naive-done" : "audits/swept-done");
+  },
+  async reset() {},
+};
