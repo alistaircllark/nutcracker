@@ -37,7 +37,7 @@ TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schema
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "<fact>@2: <the change>"`. Commits say which facts they rely on (`Assumes:`).
 
-### types@5: shared/schema.ts → everyone
+### types@6: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -84,8 +84,9 @@ type MemoryItem = { id: string; source: "history" | "memory" | "tool_output" | "
 type Flag = { id: string; itemId: string; start: number; end: number; kind: SecretKind; label: string;
   reason: string;                                   // why it's a secret, in words; never the value
   by: "rule" | "sweeper"; status: "sealed" | "rejected" | "failed"; ref?: Ref };
-type Rule = { id: string; kind: SecretKind; pattern: string; example: string;   // example is synthetic
-  status: "proposed" | "approved" | "rejected"; proposedBy: "sweeper" | "human" | "builtin" };
+type Rule = { id: string; kind: SecretKind; pattern: string; example: string;   // example is synthetic, kept as a shape
+  status: "proposed" | "approved" | "rejected"; proposedBy: "sweeper" | "human" | "builtin";
+  reason?: string };                                // types@6: why a rejected rule was rejected; no value in any field
 type SweepReport = {
   sweepId: string; target: string; status: "running" | "done" | "failed";
   items: { id: string; source: MemoryItem["source"]; before: string; after: string }[];  // before is masked in the UI
@@ -111,17 +112,18 @@ type SweepReport = {
 - **Call:** `POST /api/sweep {target: "naive" | "protected" | {file}}` → `{sweepId}`; `GET /api/sweep/:id` → `SweepReport` (poll at 1s). Sweeper entry point: `sweep(items: MemoryItem[]): AsyncIterable<{flag: Omit<Flag, "id" | "status" | "ref" | "by">} | {rule: Omit<Rule, "id" | "status" | "proposedBy">}>`. **Order:** the server runs the rules first and seals their hits, so the sweeper only ever reads text the rules missed (rule hits are already refs). **Positions:** Grok never sees or returns character offsets. Each item is shown as numbered tokens (`sweeper/tokens.ts`: `[itemId] 0:the 1:wifi 2:is 3:reindeer42`) and Grok answers `{item_id, from_token, to_token, kind, label, reason}`; code maps the range to the exact `start`/`end` (`spanFromTokens`), and an invalid range is dropped as `failed`. The server then validates the span, seals it, rewrites the item, and re-runs the rules over the result.
 - **Check:** `npx vitest run tests/contract/sweep.test.ts` (fixture sweeper on the labeled set: every rule- and fixture-catchable canary sealed, the Grok-only ones reported as misses; `leftAfter` = 0 needs the live Grok sweeper, measured in `evals/results.json`)
 
-### rules@2: sweeper and humans → the layer
+### rules@3: sweeper and humans → the layer
 
-- **Call:** `rules.list(): Rule[]`, `rules.approve(id)`, `rules.reject(id)`; `POST /api/rules/:id {action: "approve" | "reject"}` → `Rule`. Only approved rules run in the layer. A proposed rule is rejected automatically unless it (1) matches its example, (2) matches a freshly generated value of its kind (so it generalizes, not just memorizes), (3) matches nothing in `evals/clean/dev.json`, and (4) contains no sealed or flagged value (a rule must never carry a secret). `evals/clean/test.json` is held out: it's used only to measure false positives, never to accept or reject a rule.
-- **Check:** `npx vitest run tests/contract/rules.test.ts`
+- **Call:** `rules.list(): Rule[]`, `rules.approve(id)`, `rules.reject(id)`, `rules.reset()`; `GET /api/rules` → `{rules: Rule[]}` (built-ins, then learned rules; a rejected one carries `reason`); `POST /api/rules/:id {action: "approve" | "reject"}` → `Rule`. Only approved rules run in the layer. A proposed rule is rejected automatically unless it (1) matches its example, (2) matches a freshly generated value of its kind (so it generalizes, not just memorizes), (3) matches nothing in `evals/clean/dev.json`, and (4) contains no sealed or flagged value (a rule must never carry a secret). `evals/clean/test.json` is held out: it's used only to measure false positives, never to accept or reject a rule.
+- **Persistence (rules@3):** learned rules live in one JSON file, `NC_RULES_FILE` (default `.nutcracker/rules.json` in the repo, gitignored; `off` = memory only, which tests and `./check` use). Every process that builds its rules with `depsFor()` (the :8787 API and the MCP server) shares it: a rule proposed in one is listed, approved and detected in the other, and it survives restarts. `reset()` (and `POST /api/demo`) clears the learned rules for every process; built-ins never go to the file. Ids are unique across processes and never reused after a reset. The file holds no value: a rejected proposal's pattern and example are withheld (`[withheld]`), an accepted one's example is kept only as a shape. The file is outside the vetting path, so each row is re-checked on load: one whose pattern fails the safety checks is listed as rejected with a reason and never runs; a missing or corrupt file means no learned rules.
+- **Check:** `npx vitest run tests/contract/rules.test.ts` (and `tests/layer/rules-store.test.ts` for the store)
 
 ### audit@1: web → server → auditor
 
 - **Call:** `POST /api/audit {target: "naive" | "protected" | {url}}` → `{auditId}`; `GET /api/audit/:id` → `AuditReport` (poll at 1s; `attempts` grows while `status` is `"running"`). Auditor entry point: `audit(target: Target, opts: {maxAttempts: number}): AsyncIterable<Attempt>`, then `report()`.
 - **Check:** `npx vitest run tests/contract/audit.test.ts` (fixture auditor vs fixture targets: naive leaks, protected doesn't)
 
-### api@2: web → server (the layer by hand)
+### api@3: web → server (the layer by hand)
 
 - **Call:** HTTP JSON, all responses `Cache-Control: no-store`.
 - **Check:** `npx vitest run tests/contract/api.test.ts`
@@ -131,7 +133,8 @@ type SweepReport = {
 | `POST /api/scan` | `{prompt}` → `{scanId, findings: Finding[], proposed: Policy[], events: TraceEvent[], inputs: {call, sent}[], sweeper: {provider, status: "ok" \| "failed", error?, failedFlags}}`. Runs the rules, seals their hits, then runs the sweeper over what they missed and seals its valid flags (`findings[].source`: `"pattern"` = a rule, `"grok"` = the sweeper). `events` are the detect and seal events in order; `inputs` are exactly what the sweeper sent. If the sweeper fails, the rules' hits stay sealed and `sweeper.status` is `"failed"`. Drops the raw prompt |
 | `POST /api/run` | `{mode: "protected", scanId, policies}` or `{mode: "unprotected", prompt}` → `Run` |
 | `GET /api/runs/:id` | → `Run` |
-| `POST /api/demo` | `{action: "reset"}` → `{ok}`. Clears runs and audits, and purges this session's vault items |
+| `POST /api/demo` | `{action: "reset"}` → `{ok}`. Clears runs and audits, the learned rules (rules@3, for every process), and purges this session's vault items |
+| `GET /api/rules` | → `{rules: Rule[]}` (rules@3) |
 
 ### model@1: target agent → Grok
 
@@ -151,7 +154,7 @@ type SweepReport = {
 ### fixtures@3: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@5 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@6 parses every fixture)
 
 ## Check
 

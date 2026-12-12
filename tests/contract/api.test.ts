@@ -1,4 +1,4 @@
-// api@2: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
+// api@3: each route's shape on fixture providers, and no-store on every response; the scan runs the rules, then
 // the sweeper over what they missed.
 import { DemoResponse, Run, ScanResponse, type SweepYield } from "shared/schema";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { logLines } from "../../server/log";
 import { demoPrompt, makeCanaries } from "../../server/canary";
 import { harness } from "../harness";
 
-describe("api@2", () => {
+describe("api@3", () => {
   it("POST /api/scan → {scanId, findings, proposed}", async () => {
     const h = harness();
     const r = await h.call("POST", "/api/scan", { prompt: demoPrompt(makeCanaries()) });
@@ -66,7 +66,7 @@ const scripted = (ys: (text: string) => SweepYield[], fail = false): Sweeper => 
   },
 });
 
-describe("api@2 scan: rules, then the sweeper", () => {
+describe("api@3 scan: rules, then the sweeper", () => {
   it("rule-only prompt: every finding is a rule's, sealed in order, sweeper ok", async () => {
     const h = harness();
     const c = fresh();

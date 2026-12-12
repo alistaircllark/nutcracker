@@ -1,6 +1,8 @@
-// rules@2: the layer's deterministic rules engine. Built-in rules (key prefixes, Luhn cards, "password is …") are
+// rules@3: the layer's deterministic rules engine. Built-in rules (key prefixes, Luhn cards, "password is …") are
 // approved from the start; the sweeper (or a human) proposes new ones; code vets each proposal and only approved
 // rules ever run. This is the one implementation of the vetting: evals/coverage.ts calls checkProposal from here.
+// With `store` set (rules@3), the learned rules live in one JSON file shared by every process (layer/rules-store.ts):
+// they survive restarts, reset() clears them everywhere, and each row is re-checked on load.
 //
 // A proposal is rejected automatically unless (SPEC.md "Teach the layer"):
 //   1. it matches its own example, with the secret in its first capture group;
@@ -13,8 +15,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { Finding, Rule, SecretKind } from "shared/schema";
+import { type Finding, Rule, type SecretKind } from "shared/schema";
+import { z } from "zod";
 import { BUILTIN_RULES, type BuiltinRule, compile, type CompiledRule, matchRules } from "./patterns";
+import { createFileStore } from "./rules-store";
 
 export const MAX_PATTERN = 200;
 const PER_INPUT_MS = 50;
@@ -143,6 +147,57 @@ export class RuleError extends Error {
   }
 }
 
+export const WITHHELD = "[withheld]";
+
+/** The example kept for an accepted rule: only the matched text, with the secret (capture group 1) replaced by its
+ *  shape (a-z → x, A-Z → X, 0-9 → 0, the rest kept). Vetting already rejects an example holding a sealed or flagged
+ *  value, but a model could still copy a value nobody flagged, so no example is kept as written. If the shape no
+ *  longer matches with the secret at the same place, the example is withheld. */
+export function maskExample(pattern: string, example: string): string {
+  try {
+    const re = new RegExp(pattern, "d");
+    const m = re.exec(example);
+    if (!m?.[1] || !m.indices?.[1]) return WITHHELD;
+    const [s, e] = m.indices[1];
+    const shape = m[1].replace(/[a-z]/g, "x").replace(/[A-Z]/g, "X").replace(/[0-9]/g, "0");
+    const out = m[0].slice(0, s - m.index) + shape + m[0].slice(e - m.index);
+    const again = re.exec(out);
+    return again?.[1] === shape && again.indices?.[1]?.[0] === s - m.index ? out : WITHHELD;
+  } catch {
+    return WITHHELD;
+  }
+}
+
+/** A learned rule as stored in the rules file: no builtins, no values (see maskExample and propose). */
+const StoredRule = Rule.extend({
+  id: z.string().regex(/^rule_\d+$/),
+  proposedBy: z.enum(["sweeper", "human"]),
+  pattern: z.string().max(MAX_PATTERN + 50),
+  example: z.string().max(1_000),
+  reason: z.string().max(500).optional(),
+});
+type StoredRule = z.infer<typeof StoredRule>;
+
+const compileLearned = (r: Rule) => compile({ kind: r.kind, label: `Learned rule ${r.id}`, pattern: r.pattern, confidence: 0.85 });
+
+/** A row from the file becomes an entry only after it parses and its pattern passes the static safety checks again:
+ *  the file is outside the vetting path. A row that fails stays listed as rejected, with the reason, and never runs. */
+function fromStored(row: unknown): Entry | undefined {
+  const p = StoredRule.safeParse(row);
+  if (!p.success) return undefined;
+  const { reason, ...rule } = p.data;
+  if (rule.status === "rejected") return { rule, reason };
+  const unsafe = unsafePattern(rule.pattern);
+  if (unsafe) return { rule: { ...rule, status: "rejected" }, reason: `not used: the stored pattern ${unsafe} (checked on load)` };
+  try {
+    return { rule, compiled: compileLearned(rule), reason };
+  } catch {
+    return { rule: { ...rule, status: "rejected" }, reason: "not used: the stored pattern does not compile (checked on load)" };
+  }
+}
+
+const toStored = (e: Entry): StoredRule => ({ ...e.rule, proposedBy: e.rule.proposedBy as StoredRule["proposedBy"], ...(e.reason ? { reason: e.reason } : {}) });
+
 export type RulesEngine = ReturnType<typeof createRules>;
 
 export function createRules(opts: {
@@ -150,6 +205,8 @@ export function createRules(opts: {
   containsSecret?: (s: string) => boolean;
   builtins?: BuiltinRule[];
   timing?: boolean; // the worker timing check; on by default
+  /** rules@3: a JSON file that holds the learned rules, shared by every process that names it. Off when unset. */
+  store?: string;
 } = {}) {
   const clean = opts.clean ?? loadCleanDev();
   let secretCheck = opts.containsSecret;
@@ -161,9 +218,30 @@ export function createRules(opts: {
       compiled: compile(b),
     });
   }
+  const isBuiltin = (id: string) => entries.get(id)?.rule.proposedBy === "builtin";
+  const file = opts.store ? createFileStore(opts.store) : undefined;
+  let seen: string | undefined;
+
+  /** Store mode: reload the learned rules when the file changed (one stat per call). */
+  function sync() {
+    if (!file) return;
+    const s = file.stamp();
+    if (s === seen) return;
+    const rows = file.read().rules;
+    seen = s;
+    for (const [id, e] of entries) if (e.rule.proposedBy !== "builtin") entries.delete(id);
+    for (const row of rows) {
+      const e = fromStored(row);
+      if (e && !entries.has(e.rule.id)) entries.set(e.rule.id, e);
+    }
+  }
+
+  /** The public view: a rejected rule carries its reason. */
+  const view = (e: Entry): Rule => ({ ...e.rule, ...(e.rule.status === "rejected" && e.reason ? { reason: e.reason } : {}) });
 
   /** Only approved rules run. */
   function detect(text: string): Finding[] {
+    sync();
     const approved = [...entries.values()].filter((e) => e.rule.status === "approved" && e.compiled).map((e) => e.compiled!);
     return matchRules(text, approved);
   }
@@ -184,18 +262,36 @@ export function createRules(opts: {
       const v = checkProposal(p, { clean, containsSecret });
       if (!v.ok) reason = v.reason;
     }
-    const rule: Rule = { id: `rule_${++n}`, kind: p.kind, pattern: p.pattern, example: p.example, status: reason ? "rejected" : "proposed", proposedBy: by };
-    // A rejected rule never compiles into the layer; a proposed one compiles but doesn't run until approved.
-    entries.set(rule.id, {
-      rule, reason,
-      compiled: reason ? undefined : compile({ kind: p.kind, label: `Learned rule ${rule.id}`, pattern: p.pattern, confidence: 0.85 }),
-    });
-    return { rule: { ...rule }, reason };
+    // No value is kept: a rejected proposal's pattern and example may carry one (that is often why it was
+    // rejected), so both are withheld; an accepted one keeps its pattern and only the shape of its example.
+    const fields = reason
+      ? { kind: p.kind, pattern: WITHHELD, example: WITHHELD, status: "rejected" as const, proposedBy: by }
+      : { kind: p.kind, pattern: p.pattern, example: maskExample(p.pattern, p.example), status: "proposed" as const, proposedBy: by };
+    const make = (id: string): Entry => {
+      const rule: Rule = { id, ...fields };
+      // A rejected rule never compiles into the layer; a proposed one compiles but doesn't run until approved.
+      return { rule, reason, compiled: reason ? undefined : compileLearned(rule) };
+    };
+    let entry: Entry;
+    if (file) {
+      // Ids come from the file's counter under the lock, so two processes never hand out the same one.
+      entry = file.mutate((d) => {
+        const max = Math.max(0, ...d.rules.map((r) => Number(/^rule_(\d+)$/.exec(String((r as { id?: unknown })?.id))?.[1] ?? 0)));
+        const id = `rule_${Math.max(d.nextId, max + 1)}`;
+        d.nextId = Math.max(d.nextId, max + 1) + 1;
+        const e = make(id);
+        d.rules.push(toStored(e));
+        return e;
+      });
+      sync();
+    } else {
+      entry = make(`rule_${++n}`);
+      entries.set(entry.rule.id, entry);
+    }
+    return { rule: view(entry), reason };
   }
 
-  function setStatus(id: string, action: "approve" | "reject"): Rule {
-    const e = entries.get(id);
-    if (!e) throw new RuleError(404, "unknown rule");
+  function apply(e: Entry, action: "approve" | "reject") {
     if (action === "approve") {
       if (e.rule.status === "rejected") throw new RuleError(409, `rule was rejected automatically: ${e.reason ?? "a human rejected it"}`);
       e.rule.status = "approved";
@@ -203,23 +299,51 @@ export function createRules(opts: {
       e.rule.status = "rejected";
       e.reason ??= "rejected by a human";
     }
-    return { ...e.rule };
   }
 
+  function setStatus(id: string, action: "approve" | "reject"): Rule {
+    if (file && !isBuiltin(id)) {
+      // Under the lock, on the file's current row (re-vetted on load), so a stale copy in this process can't win.
+      const rule = file.mutate((d) => {
+        const i = d.rules.findIndex((r) => (r as { id?: unknown })?.id === id);
+        const e = i >= 0 ? fromStored(d.rules[i]) : undefined;
+        if (!e) throw new RuleError(404, "unknown rule");
+        apply(e, action);
+        d.rules[i] = toStored(e);
+        return view(e);
+      });
+      sync();
+      return rule;
+    }
+    const e = entries.get(id);
+    if (!e) throw new RuleError(404, "unknown rule");
+    apply(e, action);
+    return view(e);
+  }
+
+  const lookup = (id: string) => (sync(), entries.get(id));
+
   return {
-    list: (): Rule[] => [...entries.values()].map((e) => ({ ...e.rule })),
+    /** Store mode, for the UI and logs: where the learned rules live (undefined: memory only). */
+    storePath: file?.path,
+    list: (): Rule[] => (sync(), [...entries.values()].map(view)),
     /** Why a rule was rejected automatically (undefined if it passed vetting or is unknown). */
-    reasonOf: (id: string): string | undefined => entries.get(id)?.reason,
-    get: (id: string): Rule | undefined => (entries.get(id) ? { ...entries.get(id)!.rule } : undefined),
-    reason: (id: string) => entries.get(id)?.reason,
+    reasonOf: (id: string): string | undefined => lookup(id)?.reason,
+    get: (id: string): Rule | undefined => { const e = lookup(id); return e ? view(e) : undefined; },
+    reason: (id: string) => lookup(id)?.reason,
     detect,
     propose,
     approve: (id: string) => setStatus(id, "approve"),
     reject: (id: string) => setStatus(id, "reject"),
     /** Check 4 also asks this (e.g. the layer's sealed sessions), set once the layer exists. */
     useSecretCheck(fn: (s: string) => boolean) { secretCheck = fn; },
-    /** Drops every learned rule; built-ins stay. */
+    /** Drops every learned rule; built-ins stay. In store mode it empties the file, so every process starts fresh. */
     reset() {
+      if (file) {
+        file.mutate((d) => { d.rules = []; });
+        sync();
+        return;
+      }
       for (const [id, e] of entries) if (e.rule.proposedBy !== "builtin") entries.delete(id);
       n = 0;
     },

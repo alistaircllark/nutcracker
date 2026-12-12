@@ -1,5 +1,6 @@
 // Providers are chosen by env and always shown in the UI (CONTRACT.md "Stack"). Every variable must be set
 // explicitly: fixture mode is never a silent fallback. A live provider whose credential is missing fails at startup.
+import { join, resolve } from "node:path";
 import type { Providers } from "shared/schema";
 import { fixturePlanner, grokPlanner, type Planner } from "../auditor/audit";
 import { createGrokModel } from "../targets/grok-model";
@@ -32,8 +33,9 @@ const needs = (env: NodeJS.ProcessEnv, name: string, why: string) => {
 export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.env): LayerDeps & { rules: RulesEngine } {
   if (providers.model === "grok") needs(env, "XAI_API_KEY", "NC_MODEL=grok");
   if (providers.vault === "1password") needs(env, "OP_SERVICE_ACCOUNT_TOKEN", "NC_VAULT=1password");
-  // rules@2: the layer detects with the approved rules only (built-ins, plus learned rules a human approved).
-  const rules = createRules();
+  // rules@3: the layer detects with the approved rules only (built-ins, plus learned rules a human approved). The
+  // learned rules live in one file shared by every process (the API and the MCP server), so they survive restarts.
+  const rules = createRules({ store: rulesFileFromEnv(env) });
   return {
     rules,
     detect: async (text) => rules.detect(text),
@@ -45,6 +47,16 @@ export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.e
     providers,
     maxModelCalls: maxModelCallsFromEnv(env),
   };
+}
+
+/** The shared learned-rules file: the repo's .nutcracker/rules.json (gitignored), whatever the process's cwd. */
+export const RULES_FILE = join(import.meta.dirname, "../.nutcracker/rules.json");
+
+/** NC_RULES_FILE: a path (relative to the cwd), or "off" for memory-only rules (tests and ./check set it). */
+export function rulesFileFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const v = env.NC_RULES_FILE;
+  if (v === "off") return undefined;
+  return v ? resolve(v) : RULES_FILE;
 }
 
 /** NC_MAX_MODEL_CALLS: the per-run runaway guard (default 20, 1–100). Not a cost limit. */

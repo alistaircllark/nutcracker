@@ -2,7 +2,7 @@
 # ./check — must pass on main at all times (CONTRACT.md "Check"). Fixture providers only: no keys, no network.
 set -euo pipefail
 cd "$(dirname "$0")"
-export NC_MODEL=fixture NC_VAULT=fixture NC_AUDITOR=fixture NC_SWEEPER=fixture NC_LOG=silent
+export NC_MODEL=fixture NC_VAULT=fixture NC_AUDITOR=fixture NC_SWEEPER=fixture NC_LOG=silent NC_RULES_FILE=off
 unset XAI_API_KEY OP_SERVICE_ACCOUNT_TOKEN NC_MAX_MODEL_CALLS 2>/dev/null || true
 
 step() { printf '\n== %s\n' "$*"; }

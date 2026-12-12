@@ -82,7 +82,7 @@ const audits: Record<string, AuditReport> = {
 /**
  * A real fixture sweep of the day-of-use memory. `snapshot` returns the live report as it stood when the sweeper
  * started (rules done, sweeper running). `proposeRule` adds one scripted proposal after alistair's fixture
- * sweeper (which proposes none): the JSON-config shape the demo's "the layer learns" step needs; rules@2 vets it.
+ * sweeper (which proposes none): the JSON-config shape the demo's "the layer learns" step needs; rules@3 vets it.
  */
 async function recordSweep(sweepId: string, opts: { snapshot?: boolean; proposeRule?: boolean } = {}): Promise<SweepReport> {
   let live: SweepReport | undefined;

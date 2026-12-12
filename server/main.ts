@@ -23,7 +23,7 @@ if (vault.ready) {
   }
 }
 const layer = createLayer(deps);
-deps.rules.useSecretCheck(layer.containsSealed); // rules@2 check 4: no learned rule may carry a sealed value
+deps.rules.useSecretCheck(layer.containsSealed); // rules@3 check 4: no learned rule may carry a sealed value
 const agents = createAgents();
 const sweeps = createSweeps(layer, agents);
 const audits = createAudits(layer, deps.tools, { planner, agents, onSweep: sweeps.record });

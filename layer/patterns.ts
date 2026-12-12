@@ -1,5 +1,5 @@
 // The layer's built-in deterministic rules (key prefixes, Luhn-valid cards, "password is …") and the one matcher
-// every rule runs through. layer/rules.ts (rules@2) adds learned rules on top of these; detectPatterns is the
+// every rule runs through. layer/rules.ts (rules@3) adds learned rules on top of these; detectPatterns is the
 // built-ins alone. Keep it deterministic: it decides what gets sealed.
 import type { Finding, SecretKind } from "shared/schema";
 

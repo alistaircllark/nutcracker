@@ -4,7 +4,7 @@
 //   2. the sweeper (alistair's sweep(), Grok or fixture) reads the rewritten items and flags what slipped past by
 //      position; each flag's span is validated against the exact text it read, sealed, and rewritten as a ref;
 //      an invalid span is "failed": nothing sealed, nothing rewritten;
-//   3. proposed rules go through rules@2's vetting (rules.propose);
+//   3. proposed rules go through rules@3's vetting (rules.propose);
 //   4. the rules run again over the result, and every planted canary is checked: coverage.leftAfter must be 0.
 // The sweep's sealed values join a layer session (adopt), so a protected agent can use the refs afterwards.
 // Plaintext lives only in local variables for the duration of the sweep.
@@ -135,7 +135,7 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
       await sealSpans(item, spans.sort((a, b) => a.start - b.start));
     }
 
-    // 3. Proposed rules: vetted by rules@2; a rule must never carry a value from this sweep.
+    // 3. Proposed rules: vetted by rules@3; a rule must never carry a value from this sweep.
     const flagged = secrets.map((s) => s.value);
     for (const p of proposals) {
       if (!deps.rules) {

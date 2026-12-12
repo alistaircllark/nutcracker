@@ -33,7 +33,7 @@ export type LayerDeps = {
   maxModelCalls?: number; // SPEC: at most 20 per run by default (NC_MAX_MODEL_CALLS), a runaway guard
   maxScans?: number; // live sealed sessions kept; the oldest is purged past this (default 50)
   maxRuns?: number; // Run records kept for GET /api/runs/:id (default 500)
-  rules?: RulesEngine; // rules@2: vets the sweeper's proposed rules
+  rules?: RulesEngine; // rules@3: vets the sweeper's proposed rules
   sweeper?: Sweeper; // sweep@2: alistair's sweep(), Grok or fixture (the report always says which)
   id?: (prefix: string) => string;
 };

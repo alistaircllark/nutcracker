@@ -91,7 +91,14 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
     const report = parts.sweeps?.get(c.req.param("id"));
     return report ? c.json(report) : c.json({ error: "unknown sweep" }, 404);
   });
-  // rules@2: a human approves or rejects a proposed rule. An auto-rejected rule can't be approved (409).
+  // rules@3: every rule (built-ins, then learned ones from the shared store); a rejected one carries its reason.
+  // The engine keeps no values: a rejected proposal's pattern and example are withheld, an accepted one's example
+  // is a shape.
+  app.get("/api/rules", (c) => {
+    if (!parts.rules) throw new LayerError(503, "the rules engine is not wired");
+    return c.json({ rules: parts.rules.list() });
+  });
+  // rules@3: a human approves or rejects a proposed rule. An auto-rejected rule can't be approved (409).
   app.post("/api/rules/:id", async (c) => {
     const { action } = await body(c.req.raw, RuleAction);
     if (!parts.rules) throw new LayerError(503, "the rules engine is not wired");

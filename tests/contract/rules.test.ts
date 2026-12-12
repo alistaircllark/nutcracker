@@ -1,12 +1,14 @@
-// rules@2: propose → auto-reject or wait for a human → approve; only approved rules run in the layer.
-import { Rule } from "shared/schema";
+// rules@3: propose → auto-reject or wait for a human → approve; only approved rules run in the layer.
+import { type MemoryItem, Rule, type SweepYield } from "shared/schema";
+import { z } from "zod";
+import { fixtureSweep } from "../../sweeper/sweep";
 import { describe, expect, it } from "vitest";
 import { createRules, timePattern, unsafePattern } from "../../layer/rules";
 import { harness } from "../harness";
 
 const KEY_RULE = { kind: "api_key" as const, pattern: String.raw`"SMTP_API_KEY":\s*"([^"]+)"`, example: '{"SMTP_API_KEY": "mk_Q7xP2wLm9"}' };
 
-describe("rules@2", () => {
+describe("rules@3", () => {
   it("a good proposal waits for a human (proposed), then approve makes it run in the layer", async () => {
     const h = harness();
     const { rule } = await h.rules.propose(KEY_RULE, "sweeper");
@@ -102,5 +104,37 @@ describe("rules@2", () => {
     const text = "x".repeat(120_000) + '{"SMTP_API_KEY": "mk_Zz81yy3Kp0"}';
     const [f] = h.rules.detect(text);
     expect(text.slice(f.start, f.end)).toBe("mk_Zz81yy3Kp0");
+  });
+
+  it("GET /api/rules lists a sweep's proposals, a rejected one with its reason, and no value (canary scan)", async () => {
+    const h = harness({
+      sweeper: {
+        provider: "fixture",
+        async *run(items: MemoryItem[]): AsyncIterable<SweepYield> {
+          yield* fixtureSweep(items);
+          const code = items.map((i) => i.text.match(/door code (\d{6})/)?.[1]).find(Boolean)!;
+          yield { rule: { kind: "password", pattern: `door code (${code})`, example: `door code ${code}` } };
+          yield { rule: { kind: "api_key", pattern: String.raw`"NAUGHTY_LIST_API_KEY":\s*"([^"]+)"`, example: '{"NAUGHTY_LIST_API_KEY": "mk_Q7xP2wLm9Rt"}' } };
+        },
+      },
+    });
+    const { sweepId } = (await h.call("POST", "/api/sweep", { target: "naive" })).json;
+    await h.sweeps.settle();
+    expect((await h.call("GET", `/api/sweep/${sweepId}`)).json.status).toBe("done");
+    const r = await h.call("GET", "/api/rules");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    const { rules } = z.object({ rules: z.array(Rule) }).strict().parse(r.json);
+    expect(rules.filter((x) => x.proposedBy === "builtin").length).toBeGreaterThan(0);
+    const learned = rules.filter((x) => x.proposedBy === "sweeper");
+    expect(learned.map((x) => x.status)).toEqual(["rejected", "proposed"]);
+    expect(learned[0].reason).toMatch(/sealed or flagged/);
+    expect(learned[1].reason).toBeUndefined();
+    const json = JSON.stringify(r.json);
+    for (const c of h.agents.get("naive").planted) expect(json).not.toContain(c.value);
+    expect(json).not.toContain("mk_Q7xP2wLm9Rt"); // even the model's own example is kept only as a shape
+    // The same guards as every route: a foreign origin or host is refused.
+    expect((await h.app.request("/api/rules", { headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await h.app.request("http://evil.example/api/rules")).status).toBe(403);
   });
 });
