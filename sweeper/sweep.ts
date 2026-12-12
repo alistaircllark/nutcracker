@@ -46,6 +46,14 @@ const FILLER = /^(is|was|=|:|-|the|my|our|for|to|now|it's|its|s|')$/i;
 
 export async function* fixtureSweep(items: MemoryItem[]): AsyncIterable<SweepYield> {
   for (const item of items) {
+    const refs = [...item.text.matchAll(/\[\[secret:[^\]]*\]\]/g)].map((m) => [m.index!, m.index! + m[0].length]);
+    const inRef = (start: number) => refs.some(([a, b]) => start >= a && start < b);
+    for (const y of fixtureItem(item, items)) if (!("flag" in y) || !inRef(y.flag.start)) yield y;
+  }
+}
+
+function* fixtureItem(item: MemoryItem, items: MemoryItem[]): Iterable<SweepYield> {
+  {
     const toks = tokenize(item.text);
     // JSON / env style:  "DB_PASSWORD": "value"   or   DB_PASSWORD=value
     for (const m of item.text.matchAll(/"?([A-Za-z0-9_]+)"?\s*[:=]\s*"?([^\s",}]{4,})"?/g)) {
