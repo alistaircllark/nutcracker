@@ -6,15 +6,22 @@ import { VaultError } from "../layer/vault/types";
 
 type Item = { id: string; title: string; notes: string; tags: string[]; vaultId: string };
 
-function fakeClient(opts: { failCreate?: boolean; vaults?: { id: string; title: string }[] } = {}) {
+function fakeClient(opts: { failCreate?: boolean; vaults?: { id: string; title: string }[]; slowCreate?: boolean } = {}) {
   const items = new Map<string, Item>();
   const calls = { create: 0, get: 0, delete: 0, list: 0, vaults: 0 };
   let n = 0;
+  let inFlight = false;
   const client: OpClient = {
     vaults: { list: async () => { calls.vaults++; return opts.vaults ?? [{ id: "v_demo", title: "Nutcracker Demo" }, { id: "v_other", title: "Personal" }]; } },
     items: {
       async create(p) {
         calls.create++;
+        if (opts.slowCreate) {
+          if (inFlight) throw new Error("concurrent create"); // the live 1Password failure: two creates at once
+          inFlight = true;
+          await new Promise((r) => setTimeout(r, 5));
+          inFlight = false;
+        }
         if (opts.failCreate) throw new Error(`create failed for note ${p.notes}`); // a hostile error that echoes the value
         const id = `item_${++n}`;
         items.set(id, { id, title: p.title, notes: p.notes ?? "", tags: p.tags ?? [], vaultId: p.vaultId });
@@ -31,6 +38,14 @@ function fakeClient(opts: { failCreate?: boolean; vaults?: { id: string; title: 
 const meta = { kind: "token" as const, label: "Deploy token", runId: "scan_a" };
 
 describe("1Password vault adapter (offline)", () => {
+  it("writes one item at a time when a scan seals several secrets concurrently", async () => {
+    const f = fakeClient({ slowCreate: true });
+    const v = createOnePasswordVault({ client: async () => f.client });
+    const refs = await Promise.all(["synthetic-a-111", "synthetic-b-222", "synthetic-c-333"].map((x) => v.seal(x, meta)));
+    expect(new Set(refs.map((r) => r.itemId)).size).toBe(3);
+    expect(f.calls.create).toBe(3);
+  });
+
   it("seals one Secure Note in the demo vault, titled with its label and kind, and resolves it", async () => {
     const f = fakeClient();
     const v = createOnePasswordVault({ client: async () => f.client });
