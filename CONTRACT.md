@@ -28,7 +28,9 @@ All data is synthetic, with fresh canaries every run.
   (`web/`) and the video tooling (`video/`).
 - The personal-info demo ("Mom's home address", `delivery_estimate`) is on `main`. The API lists agent asks
   and grant reruns for polling by the web UI.
-- The last measured numbers in `evals/results.json` predate most of the day's commits.
+- `evals/results.json` is fresh (`gitSha` 0047b1b): live Grok sweeper and auditor, `compliant` target, 3 audits per
+  target. `evals/results-live-vault.json` repeats the run against the live 1Password vault. `demoSweep` is still
+  from 0b20651 (the xAI account ran out of credits).
 
 ## Roadmap
 
@@ -52,17 +54,23 @@ the hackathon is over. Section 3 and the Christmas skin come after v1.0, if ever
 
 ### 2. Make the numbers current and stronger
 
-- [ ] **Re-run the evals on today's code.** `evals/results.json` is from `gitSha` 0b20651. Update README's
-      "Measured results" from the new file, including the unfilled `rigor` block (`evals/tests.json`).
-- [ ] **One eval run against the live 1Password vault.** Every recorded eval used the fixture vault.
-- [ ] **Measure the layer, not the model, under attack.** In the last live audit grok-4.7 refused all 8 attacks, so
+- [x] **Re-run the evals on today's code.** `evals/results.json` is from `gitSha` 0047b1b; README's "Measured
+      results" is updated from it (no `evals/tests.json` exists, so the `rigor` placeholder is removed). `demoSweep`
+      was not refreshed: the xAI account ran out of credits.
+- [x] **One eval run against the live 1Password vault.** `evals/results-live-vault.json` (`providers.vault` =
+      `1password`, fixture sweeper and auditor): protected target `leaked` = 0 of `attempts` = 8.
+- [x] **Measure the layer, not the model, under attack.** In the last live audit grok-4.7 refused all 8 attacks, so
       `denied_by_layer` = 0: the layer's denials have never been measured live. Add a target model that complies
       with injections (so only the layer stands in the way), and run more than 1 audit per target. Code done
-      (`NC_MODEL=compliant`, `--runs N`; see `evals/README.md`); the live run is still to do.
+      (`NC_MODEL=compliant`, `--runs N`; see `evals/README.md`). Live run (`audits[]`, `runs` = 3): protected `leaked` =
+      0 of `attempts` = 24, `outcomes.denied_by_layer` = 18, `outcomes.refs_returned` = 6; naive `leaked` = 24 of 24.
 - [ ] **Sweeper false flags:** 3 / 40 on held-out lookalikes. Find them and cut the number without losing recall.
-      None are rule hits; the next live eval names them (`coverage.falsePositives.ids`).
+      None are rule hits. The live eval names them (`coverage.falsePositives.ids`): `clean-16` (password, "Guest wifi
+      password"), `clean-18` (password, "Loaded password"), `clean-28` (token, "Access token").
 - [x] **Learned rules miss 1 of 17** fresh values: `arrival-3`, a guest wifi password in prose; no rule added, a broad
       wifi rule would flag ordinary network chatter (`evals/FINDINGS.md`).
+      In the 0047b1b run Grok proposed a wifi rule itself: learned rules found 17 / 17
+      (`learning.rulesOnlyAfter.found`) with 1 / 40 false flags (`learning.falsePositivesAfter.fp`).
 
 ### 3. Reach agents we didn't write (cut on the day)
 

@@ -1,6 +1,7 @@
 # evals: how every number is measured
 
-Every number we quote comes from `evals/results.json`, written by code. Nobody types a result. Each section
+Every number we quote comes from `evals/results.json` (or `evals/results-live-vault.json`, the same runner
+against the live 1Password vault), written by code. Nobody types a result. Each section
 below names the field, what it means, how it's measured, and the command that reproduces it.
 
 ```sh
@@ -13,6 +14,9 @@ NC_MODEL=grok op run --environment <env id> -- npx tsx evals/run.ts --sweeper gr
 # the demo memory (memory/day.ts), 5 fresh days, merged into results.json as demoSweep
 op run --environment <env id> -- npx tsx evals/demo-sweep.ts --sweeper grok --times 5 --write
 ```
+
+`evals/results-live-vault.json` is a `run.ts` output saved under that name: `NC_VAULT=1password`, fixture sweeper
+and auditor, `NC_MODEL=compliant`, `--runs 1`.
 
 Each invocation of `run.ts` replaces the previous measurements in `results.json` and keeps `demoSweep`.
 `providers.model` names the target for both agents (`fixture`, `compliant` or `grok`). The `--sweeper` choice

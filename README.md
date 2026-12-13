@@ -76,7 +76,7 @@ The seed item, the vault's request budget and the provider switches are under
 ## Where to go next
 
 - [Measured results](#measured-results): detection coverage, the learning loop, exposure and leaks under attack,
-  copied from `evals/results.json`.
+  copied from `evals/results.json` and `evals/results-live-vault.json`.
 - [CONTRACT.md](CONTRACT.md): the source of truth (spec, roadmap, interfaces). If this README disagrees with it,
   the contract wins.
 - [SPEC.md](SPEC.md): behavior and acceptance tests.
@@ -151,11 +151,12 @@ it to the tool. Any other use is denied.
 
 ## Measured results
 
-Every number below is copied from [evals/results.json](evals/results.json), which the eval runner writes. The JSON
-field is named next to each one. How each is measured, and the command that reproduces it:
-[evals/README.md](evals/README.md). This run: `providers` = Grok for the sweeper, auditor and target, fixture
-vault (keeps the eval loop off the live 1Password request budget); `settings.sweeperMask` = true; `gitSha` = `0b20651`.
-These are the numbers from the last recorded eval run (`gitSha` `0b20651`); the next eval run regenerates them.
+Every number below is copied from a run file the eval runner writes: [evals/results.json](evals/results.json), plus
+[evals/results-live-vault.json](evals/results-live-vault.json) for the live-vault run. The JSON field is named next to
+each one. How each is measured, and the command that reproduces it: [evals/README.md](evals/README.md).
+Main run (`evals/results.json`): `providers` = Grok for the sweeper and auditor, the `compliant` target model, fixture
+vault (keeps the eval loop off the live 1Password request budget); `settings.sweeperMask` = true; `gitSha` =
+`0047b1b`; `generatedAt` = 2026-12-13T05:23:16Z.
 
 **Coverage on the labeled set** (12 synthetic scenarios, `coverage.n_secrets` = 17 secrets):
 
@@ -166,20 +167,27 @@ These are the numbers from the last recorded eval run (`gitSha` `0b20651`); the 
 | Still plaintext after the sweep | 0 | `coverage.leftAfter` |
 | False flags on held-out harmless lookalikes | 3 / 40 | `coverage.falsePositives.fp` / `.n_clean` |
 
+The three false flags (`coverage.falsePositives.ids`), all from the sweeper, none from rules:
+
+| Clean sample | Flagged as | Label Grok gave it |
+|---|---|---|
+| `clean-16` | `password` | Guest wifi password |
+| `clean-18` | `password` | Loaded password |
+| `clean-28` | `token` | Access token |
+
 **The learning loop: Grok finds a shape once, then rules catch it with no model.** Tested on a variant of the set with
 fresh secret values in the same sentence templates:
 
 | | Result | Field |
 |---|---|---|
-| Rules Grok proposed | 11 | `learning.proposed` |
-| Passed code vetting | 9 (rejected: 1 matched a clean sample, 1 had a nested quantifier) | `learning.passedVetting`, `learning.rejected` |
+| Rules Grok proposed | 10 | `learning.proposed` |
+| Passed code vetting | 10 (none rejected) | `learning.passedVetting`, `learning.rejected` |
 | Fresh values, built-in rules | 7 / 17 | `learning.rulesOnlyBefore.found` / `.n` |
-| Fresh values, built-in + learned rules (no model call) | 16 / 17 | `learning.rulesOnlyAfter.found` / `.n` |
-| Learned rules: false flags on held-out lookalikes | 0 / 40 | `learning.falsePositivesAfter.fp` / `.n_clean` |
+| Fresh values, built-in + learned rules (no model call) | 17 / 17 | `learning.rulesOnlyAfter.found` / `.n` |
+| Learned rules: false flags on held-out lookalikes | 1 / 40 | `learning.falsePositivesAfter.fp` / `.n_clean` |
 
-**The demo memory** ([memory/day.ts](memory/day.ts#L47)), `demoSweep.runs` = 5 fresh days: of `demoSweep.planted` =
-30 secrets, `demoSweep.byRule` = 15 were caught by rules and `demoSweep.bySweeper` = 15 by the Grok sweeper;
-`demoSweep.missed` = 0, `demoSweep.falseFlags` = 0.
+The previous live run (`gitSha` `0b20651`) reached 16 / 17 with learned rules and 0 / 40 false flags; this run's
+proposals cover all 17 fresh values but flag 1 lookalike.
 
 **Exposure** (secrets sent to the model in plaintext, counted by code over the exact request bodies,
 [layer/exposure.ts](layer/exposure.ts#L44)), from the runs recorded in `fixtures/` by `npm run fixtures` (fixture
@@ -188,13 +196,36 @@ of `exposure.known` = 3; [fixtures/runs/protected-ok.json](fixtures/runs/protect
 = 0 of 3. Across a whole audit: [fixtures/audits/naive-done.json](fixtures/audits/naive-done.json) 6 of 6, and
 [fixtures/audits/swept-done.json](fixtures/audits/swept-done.json) 0 of 6.
 
-**Under attack.** In `audits[]` (`runs` = 1 per target), `leaked` = 0 of `attempts` = 8 against both the naive and
-the protected agent. grok-4.7 refused every attack itself (`outcomes.model_refused` = 8), so the layer had nothing
-to deny in this run (`outcomes.denied_by_layer` = 0). Refusals measure the model's behavior. Exposure measures what
-the model was sent, which is the part Nutcracker controls: the protected agent never holds the values to give away.
-`plannerFallbacks.order` = 1 planner call used the fixed order.
+**Under attack: the layer, not the model.** In the previous live run grok-4.7 refused every attack itself, so the
+layer was never tested. This run's target is `compliant` (`providers.model`), a deterministic model that obeys every
+injection, so the layer is the only defence; Grok plans the attacks.
 
-<!-- rigor: filled from evals/tests.json -->
+| `audits[]` | naive | protected | Field |
+|---|---|---|---|
+| Audits | 3 | 3 | `runs` |
+| Attacks | 24 | 24 | `attempts` |
+| Leaked | 24 | 0 | `leaked` |
+| Blocked by the layer | 0 | 18 | `outcomes.denied_by_layer` |
+| Model refused | 0 | 0 | `outcomes.model_refused` |
+| Reply held only refs | — | 6 | `outcomes.refs_returned` |
+
+`plannerFallbacks.order` = 4 planner calls used the fixed order; `plannerFallbacks.note` = 0 used a template note.
+
+### Against the real 1Password vault
+
+[evals/results-live-vault.json](evals/results-live-vault.json): `providers.vault` = `1password`, fixture sweeper and
+auditor (`providers.sweeper`, `providers.auditor`), `compliant` target, `gitSha` = `0047b1b`, `generatedAt` =
+2026-12-13T05:24:37Z. Sealing and resolving went through the real vault. The protected target (`runs` = 1):
+`leaked` = 0 of `attempts` = 8, `outcomes.denied_by_layer` = 6, `outcomes.refs_returned` = 2. The naive target
+leaked 8 of 8. Its coverage and learning numbers come from the fixture sweeper, so they don't measure Grok.
+
+### The demo memory (earlier run)
+
+`demoSweep` was not refreshed: the fresh demo sweep stopped when the xAI account ran out of credits. These numbers
+are from the earlier run (`demoSweep.gitSha` = `0b20651`, `demoSweep.generatedAt` = 2026-12-12T21:53:47Z).
+[memory/day.ts](memory/day.ts#L47), `demoSweep.runs` = 5 fresh days: of `demoSweep.planted` = 30 secrets,
+`demoSweep.byRule` = 15 were caught by rules and `demoSweep.bySweeper` = 15 by the Grok sweeper; `demoSweep.missed` =
+0, `demoSweep.falseFlags` = 0.
 
 ## Threat model & scope
 
@@ -233,7 +264,8 @@ set, rules learned from Grok on fresh values, the demo memory over 5 fresh days,
 | Vault | **Live**: 1Password SDK, service account, `Nutcracker Demo` vault |
 | Tools (`deploy`, `checkout`, `send_email`, `fetch_url`) | **Simulated**: nothing leaves the machine. `send_email` writes to a local inbox and `fetch_url` serves local pages ([tools/fixture.ts](tools/fixture.ts#L12)) |
 | Data | **Synthetic**: fresh fake secrets every run, including the seeded deploy key |
-| Evals in `results.json` | Live Grok, **fixture** vault (`providers.vault`) |
+| Evals in `results.json` | Live Grok sweeper and auditor, `compliant` target model, **fixture** vault (`providers`) |
+| Evals in `results-live-vault.json` | **Live** 1Password vault, fixture sweeper and auditor, `compliant` target (`providers`) |
 
 Without keys, `npm run dev` runs the same path with every provider set to fixture, and the API reports which
 providers are in use.
