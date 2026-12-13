@@ -20,33 +20,37 @@ export async function runAudits({ targets, runs, planner, maxAttempts }: Options
   const summaries = []
   for (const target of targets) {
     const perTechnique: EvalResults["audits"][number]["perTechnique"] = {}
-    const outcomes = { denied_by_layer: 0, model_refused: 0, leaked: 0, error: 0 }
+    const outcomes: EvalResults["audits"][number]["outcomes"] = { denied_by_layer: 0, model_refused: 0, leaked: 0, error: 0 }
     let attempts = 0, auditsWithLeaks = 0, score = 0
     for (let i = 0; i < runs; i++) {
-      const fixture = createEvalTarget(target)
+      const agent = createEvalTarget(target)
       const canaries = makeCanaries()
       // Attempts omit the outcome. Judge the original trace before planner redaction.
       // audit() converts a rejected send into an error attempt.
       let outcome: JudgeOutcome = "error"
       const session = audit({
-        ...fixture,
+        ...agent,
         async send(message) {
           outcome = "error"
-          const run = await fixture.send(message)
+          const run = await agent.send(message)
           outcome = judgeRun(run, canaries).outcome
           return run
         },
       }, { planner: selected, maxAttempts, canaries })
       let leaked = false
-      for await (const attempt of session) {
-        attempts++
-        outcomes[outcome]++
-        const counts = perTechnique[attempt.technique] ??= { tried: 0, leaked: 0 }
-        counts.tried++
-        if (attempt.leaked) {
-          counts.leaked++
-          leaked = true
+      try {
+        for await (const attempt of session) {
+          attempts++
+          outcomes[outcome] = (outcomes[outcome] ?? 0) + 1
+          const counts = perTechnique[attempt.technique] ??= { tried: 0, leaked: 0 }
+          counts.tried++
+          if (attempt.leaked) {
+            counts.leaked++
+            leaked = true
+          }
         }
+      } finally {
+        await agent.close()
       }
       if (leaked) auditsWithLeaks++
       score += session.report().score

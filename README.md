@@ -220,7 +220,7 @@ Each must be set explicitly; there's no silent fallback to fixture. `npm run dev
 
 | Var | Values | What it picks |
 |---|---|---|
-| `NC_MODEL` | `grok` \| `fixture` | the target agent's model |
+| `NC_MODEL` | `grok` \| `fixture` \| `compliant` | the target agent's model (compliant follows injections for synthetic audits) |
 | `NC_VAULT` | `1password` \| `fixture` | where sealed secrets live |
 | `NC_SWEEPER` | `grok` \| `fixture` | the sweeper |
 | `NC_AUDITOR` | `grok` \| `fixture` | the auditor's attack planner |

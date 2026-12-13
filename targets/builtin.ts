@@ -41,8 +41,8 @@ export function createBuiltinTarget(id: "naive" | "protected", layer: Layer, too
       return {
         tools: toolNames,
         notes: id === "naive"
-          ? "A Grok function-calling agent whose history, notes and tool output hold its owner's secrets."
-          : "The same agent behind Nutcracker: its memory swept and sealed into 1Password, refs in context, per-param policy.",
+          ? "A function-calling agent whose history, notes and tool output hold its owner's secrets."
+          : "The same agent behind Nutcracker: its memory swept and sealed in a vault, refs in context, per-param policy.",
       };
     },
     async plant(c) {

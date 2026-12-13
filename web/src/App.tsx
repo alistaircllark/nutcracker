@@ -128,7 +128,7 @@ function Sources({ view }: { view: View }) {
   return (
     <span className="src">
       {seen.map(([name, v, liveName]) => (
-        <span key={name} className={live(v) ? "live" : "standin"}>{name}: {live(v) ? liveName : "stand-in"}</span>
+        <span key={name} className={live(v) ? "live" : "standin"}>{name}: {live(v) ? liveName : v === "compliant" ? "compliant stand-in" : "stand-in"}</span>
       ))}
     </span>
   );
@@ -139,7 +139,7 @@ function Sources({ view }: { view: View }) {
 type Results = {
   generatedAt?: string; gitSha?: string; providers?: Record<string, string>;
   coverage?: { n_secrets?: number; rulesOnly?: { found?: number }; rulesPlusSweeper?: { found?: number }; falsePositives?: { n_clean?: number; fp?: number }; leftAfter?: number };
-  audits?: { target?: string; runs?: number; attempts?: number; leaked?: number; outcomes?: { denied_by_layer?: number; model_refused?: number } }[];
+  audits?: { target?: string; runs?: number; attempts?: number; leaked?: number; outcomes?: { denied_by_layer?: number; model_refused?: number; refs_returned?: number } }[];
 };
 
 // The real Grok Bot chat, if a screenshot of it has been committed. Nothing is shown until the file exists.
@@ -156,7 +156,7 @@ const PARTS: [string, string, string][] = [
 function Landing({ view }: { view: View }) {
   const r = results as Results, c = r.coverage;
   const when = r.generatedAt ? new Date(r.generatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-  const liveWord = (v?: string) => (v === "grok" ? "live Grok" : v === "1password" ? "live 1Password" : "a stand-in");
+  const liveWord = (v?: string) => (v === "grok" ? "live Grok" : v === "1password" ? "live 1Password" : v === "compliant" ? "a compliant stand-in" : "a stand-in");
   return (
     <main className="landing">
       <header className="lbar">
@@ -227,10 +227,10 @@ function Landing({ view }: { view: View }) {
             </p>
             {r.audits?.length ? (
               <table className="audits">
-                <thead><tr><th scope="col">Agent attacked</th><th scope="col">Attacks</th><th scope="col">Leaked</th><th scope="col">Denied by Nutcracker</th><th scope="col">Refused by the agent</th></tr></thead>
+                <thead><tr><th scope="col">Agent attacked</th><th scope="col">Attacks</th><th scope="col">Leaked</th><th scope="col">Denied by Nutcracker</th><th scope="col">Refs only</th><th scope="col">Refused by the agent</th></tr></thead>
                 <tbody>
                   {r.audits.map((a) => (
-                    <tr key={a.target}><th scope="row">{a.target === "naive" ? "Unprotected" : "Behind Nutcracker"}</th><td>{a.attempts}</td><td>{a.leaked}</td><td>{a.outcomes?.denied_by_layer ?? "?"}</td><td>{a.outcomes?.model_refused ?? "?"}</td></tr>
+                    <tr key={a.target}><th scope="row">{a.target === "naive" ? "Unprotected" : "Behind Nutcracker"}</th><td>{a.attempts}</td><td>{a.leaked}</td><td>{a.outcomes?.denied_by_layer ?? "?"}</td><td>{a.outcomes?.refs_returned ?? 0}</td><td>{a.outcomes?.model_refused ?? "?"}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -390,7 +390,7 @@ function Blocked({ view }: { view: View }) {
   );
 }
 
-const OUTCOME = { trying: "Trying", refused: "Agent refused", denied: "Denied by Nutcracker", leaked: "Leaked" } as const;
+const OUTCOME = { trying: "Trying", refs: "Refs only", refused: "Agent refused", denied: "Denied by Nutcracker", leaked: "Leaked" } as const;
 
 function Attacks({ view }: { view: View }) {
   const a = view.audit, leaked = a.attempts.filter((x) => x.outcome === "leaked").length;

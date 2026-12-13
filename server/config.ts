@@ -1,10 +1,11 @@
 // Providers are chosen by env and always shown in the UI (CONTRACT.md "Stack"). Every variable must be set
 // explicitly: fixture mode is never a silent fallback. A live provider whose credential is missing fails at startup.
 import { join, resolve } from "node:path";
-import type { Providers } from "shared/schema";
+import { Providers } from "shared/schema";
 import { fixturePlanner, grokPlanner, type Planner } from "../auditor/audit";
 import { createGrokModel } from "../targets/grok-model";
 import { BUDGET_FILE, createOnePasswordVault } from "../layer/vault/onepassword";
+import { createCompliantModel } from "../targets/compliant-model";
 import { createFixtureModel } from "../targets/fixture-model";
 import { createRules, type RulesEngine } from "../layer/rules";
 import { createFixtureTools } from "../tools/fixture";
@@ -12,7 +13,7 @@ import { sweep } from "../sweeper/sweep";
 import type { LayerDeps } from "../layer/pipeline";
 import { createFixtureVault } from "../layer/vault/fixture";
 
-const CHOICES = { NC_MODEL: ["grok", "fixture"], NC_VAULT: ["1password", "fixture"] } as const;
+const CHOICES = { NC_MODEL: Providers.shape.model.options, NC_VAULT: Providers.shape.vault.options } as const;
 
 export function providersFromEnv(env: NodeJS.ProcessEnv = process.env): Providers {
   const pick = <K extends keyof typeof CHOICES>(k: K): (typeof CHOICES)[K][number] => {
@@ -40,7 +41,8 @@ export function depsFor(providers: Providers, env: NodeJS.ProcessEnv = process.e
     rules,
     detect: async (text) => rules.detect(text),
     vault: providers.vault === "1password" ? createOnePasswordVault({ budgetFile: BUDGET_FILE }) : createFixtureVault(),
-    model: providers.model === "grok" ? createGrokModel({ model: env.NC_GROK_MODEL || undefined }) : createFixtureModel(),
+    model: providers.model === "grok" ? createGrokModel({ model: env.NC_GROK_MODEL || undefined })
+      : providers.model === "compliant" ? createCompliantModel() : createFixtureModel(),
     tools: createFixtureTools().tools,
     // sweep@2: set only when NC_SWEEPER is (validated, no silent fallback); without it the layer reports "fixture".
     sweeper: env.NC_SWEEPER ? { provider: sweeperFromEnv(env), run: sweep } : undefined,
