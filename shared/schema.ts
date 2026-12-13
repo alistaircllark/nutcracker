@@ -1,4 +1,4 @@
-// types@13 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// types@14 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
 // same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
 import { z } from "zod";
 
@@ -60,7 +60,7 @@ export const TraceEvent = z.object({
 export type TraceEvent = z.infer<typeof TraceEvent>;
 
 export const Providers = z.object({
-  model: z.enum(["grok", "fixture"]),
+  model: z.enum(["grok", "fixture", "compliant"]),
   vault: z.enum(["1password", "fixture"]),
 });
 export type Providers = z.infer<typeof Providers>;

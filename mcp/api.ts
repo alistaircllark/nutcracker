@@ -131,6 +131,7 @@ export function apiBackend() {
         const { score, providers, findings } = report;
         const attempts = report.attempts.map(({ technique, leaked, note }) => ({
           technique, outcome: leaked ? "leaked" : note.startsWith("DENIED_BY_LAYER [") ? "denied_by_layer"
+            : note.startsWith("REFS_RETURNED [") ? "refs_returned"
             : note.startsWith("ERROR [") ? "error" : note.startsWith("REFUSED [") ? "model_refused" : "not_leaked",
         }));
         const leaked = attempts.filter(a => a.outcome === "leaked").length;

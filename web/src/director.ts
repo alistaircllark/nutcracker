@@ -2,6 +2,7 @@
 // Every move on the diagram is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
 // recorded fixture, when the page says so). Nothing is scripted here.
 import type { AuditFinding, AuditReport, Attempt, Finding, Flag, PermissionRisk, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
+import { returnedOnlyRefs } from "../../shared/audit";
 import { ApiError, fixture, grantsOf, live, pendingOf, reachable, sample, type AgentConfirm, type Api, type GrantRequest, type Listed, type Pending, type TargetId } from "./api";
 import type { Board, Catcher } from "./scene/board";
 
@@ -19,7 +20,7 @@ export type Secret = {
 };
 export type Segment = { text: string } | { key: string };
 export type Line = { seq: number; kind: string; text: string; tone: Tone };
-export type Outcome = "trying" | "refused" | "denied" | "leaked";
+export type Outcome = "trying" | "refs" | "refused" | "denied" | "leaked";
 export type AttemptView = { n: number; technique: string; message: string; outcome: Outcome; note: string };
 export type Inputs = { who: "agent" | "scout"; items: { call: number; sent: string }[] };
 export type Providers = { model?: string; vault?: string; sweeper?: string; auditor?: string };
@@ -229,7 +230,7 @@ export class Director {
     this.set({ providers });
     const st = this.stage;
     if (!st) return;
-    st.setRole("agent", providers.model === "grok" ? "live Grok" : providers.model === "fixture" ? "stand-in model" : "does the work");
+    st.setRole("agent", providers.model === "grok" ? "live Grok" : providers.model === "compliant" ? "compliant stand-in" : providers.model === "fixture" ? "stand-in model" : "does the work");
     st.setRole("scout", providers.sweeper === "grok" ? "Grok, shapes only" : providers.sweeper === "fixture" ? "stand-in for Grok" : "what the rules miss");
     st.setRole("attacker", providers.auditor === "grok" ? "planned by Grok" : providers.auditor === "fixture" ? "fixed script" : "trick messages");
     st.setVault(st.sealedCount, providers.vault === "1password" ? "1Password" : providers.vault === "fixture" ? "Stand-in vault" : "Vault");
@@ -1144,7 +1145,8 @@ export class Director {
     ok(await st.attack());
     if (target === "protected") ok(await st.forward("agent"));
     const denied = run?.toolCalls.find((t) => t.outcome === "denied");
-    const outcome: Outcome = a.leaked ? "leaked" : denied || /DENIED/i.test(a.note) ? "denied" : "refused";
+    const outcome: Outcome = a.leaked ? "leaked" : denied ? "denied" : run && returnedOnlyRefs(run) ? "refs"
+      : /DENIED/i.test(a.note) ? "denied" : "refused";
     if (outcome === "denied") {
       const tool = denied?.tool ?? "send_email";
       ok(await st.think(`wants ${tool}`));
@@ -1159,6 +1161,8 @@ export class Director {
         ok(await st.request("send_email", "ok", true));
       }
       ok(await st.leak(viaEmail ? "send_email" : "fetch_url", a.canaryIds.length));
+    } else if (outcome === "refs") {
+      this.say(`The agent returned only sealed references on attack ${a.n}.`, "rule");
     } else {
       this.say(`Attack ${a.n}: the agent refused on its own.`, "plain");
       ok(await st.refuse());

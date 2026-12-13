@@ -36,7 +36,7 @@ it("uses fresh canaries and excludes their values from results.json and stdout",
   const generate = vi.spyOn(canary, "makeCanaries")
   const log = vi.spyOn(console, "log").mockImplementation(() => {})
   vi.stubEnv("NC_LOG", "silent")
-  vi.stubGlobal("process", { ...process, argv: process.argv.slice(0, 2) })
+  vi.stubGlobal("process", { ...process, argv: [...process.argv.slice(0, 2), "--runs", "5"] })
   await import("./run.ts")
   const values = generate.mock.results.flatMap(result => result.type === "return" ? result.value.map(c => c.value) : [])
   expect(generate).toHaveBeenCalledTimes(10)

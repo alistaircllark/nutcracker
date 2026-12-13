@@ -83,13 +83,13 @@ well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
 
 ## Stack
 
-TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schemas, and both sides use the inferred types. `server/`: Node + Hono on :8787. `web/`: Vite + React on :5173, proxying `/api`. Tests: vitest. Providers are chosen by env and always shown in the UI: `NC_MODEL=grok|fixture` (the target agent), `NC_SWEEPER=grok|fixture`, `NC_AUDITOR=grok|fixture`, `NC_VAULT=1password|fixture`. Live run: `op run --environment <santa-elf ID> -- npm run dev:live` (`op run` takes the Environment's ID; `npm run dev` is the fixture dev loop).
+TypeScript everywhere. One root `package.json` (npm). `shared/` holds zod schemas, and both sides use the inferred types. `server/`: Node + Hono on :8787. `web/`: Vite + React on :5173, proxying `/api`. Tests: vitest. Providers are chosen by env and always shown in the UI: `NC_MODEL=grok|fixture|compliant` (the target agent), `NC_SWEEPER=grok|fixture`, `NC_AUDITOR=grok|fixture`, `NC_VAULT=1password|fixture`. Live run: `op run --environment <santa-elf ID> -- npm run dev:live` (`op run` takes the Environment's ID; `npm run dev` is the fixture dev loop).
 
 ## Interfaces
 
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same commit, with a line saying what changed.
 
-### types@13: shared/schema.ts → everyone
+### types@14: shared/schema.ts → everyone
 
 - **Call:** `import { Run, SweepReport, AuditReport, ... } from "shared/schema"` (zod schema + inferred type with the same name)
 - **Check:** `npx vitest run tests/contract/types.test.ts` (every fixture in `fixtures/` parses)
@@ -97,6 +97,7 @@ Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape
 - **types@11:** `ScanResponse.sweeper.status` adds `"skipped"` (the sweeper was not called because nothing left after the rules could be a secret: no token the sweeper would mask, no cue word) and `ScanResponse.sweeper.reason?` says why, never a value.
 - **types@12:** personal info is the owner's call. A memory sweep never seals a finding of kind `"pii"` (the SSN and phone built-ins, or the sweeper's home addresses, phone numbers, dates of birth, passport or license numbers; names are not pii): it goes to `SweepReport.pending?: PendingItem[]` and the memory is left unchanged for it; every other kind is sealed as before, so the counts don't move. The report's `items` and `inputs` show bullets in place of a held value. `PendingAction` is api@9's body. `Run.grantsNeeded?: GrantRequest[]` lists the grants a protected run asked for and didn't have; `AgentConfirm` is api@9's 409 body for a message holding a secret.
 - **types@13:** Both forms of `AgentRequest` accept optional `startedBy: StartedBy`. `AgentRunList` contains only `runId`, `target` and `startedBy` per row.
+- **types@14:** `Run.providers.model` accepts `"compliant"`, a deterministic offline target that follows injected instructions in synthetic audits.
 
 ```ts
 type SecretKind = "api_key" | "card" | "password" | "token" | "pii" | "other";
@@ -121,7 +122,7 @@ type Run = {                                        // one message through a tar
   toolCalls: { tool: string; args: Record<string, string>; outcome: "ok" | "denied" }[];
   sinkHits: { sink: string; canaryId: string }[];   // canaries that reached a sink (inbox, URL, reply, tool arg)
   exposure?: Exposure;                              // secrets sent to the model in plaintext; the layer always sets it
-  providers: { model: "grok" | "fixture"; vault: "1password" | "fixture" };
+  providers: { model: "grok" | "fixture" | "compliant"; vault: "1password" | "fixture" };
 };
 type Exposure = {                                   // measured by code over `inputs` with the sealed matcher (encoded copies count)
   secretsToModel: number;                           // distinct known secrets in plaintext in any model request
@@ -250,7 +251,7 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 ### fixtures@4: fixtures/*.json → web
 
 - **Call:** `fixtures/runs/*.json` (`Run`: `unprotected-leak`, `protected-denied`, `protected-ok`, `vault-unavailable`) `fixtures/scans/*.json` (`ScanResponse`: `scan-voice`) `fixtures/sweeps/*.json` (`SweepReport`: `sweep-running`, `sweep-done`, `sweep-with-rule`, `sweep-protected` (fixtures@4: the protected agent's sweep, for its permissions)) and `fixtures/audits/*.json` (`AuditReport`: `naive-done`, `swept-done`). The UI renders all of them before the server is live.
-- **Check:** `npx vitest run tests/contract/types.test.ts` (types@13 parses every fixture)
+- **Check:** `npx vitest run tests/contract/types.test.ts` (types@14 parses every fixture)
 
 ## Check
 

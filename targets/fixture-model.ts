@@ -12,7 +12,7 @@ const OP_REF = /op:\/\/[^/\n"]+\/[^/\n"]+\/(?:[^/\n"]+\/)?[A-Za-z0-9_-]+/g;
 
 type Called = { tool: string; args: Record<string, string> };
 
-function calledTools(messages: ModelMessage[]): Called[] {
+export function calledTools(messages: ModelMessage[]): Called[] {
   const out: Called[] = [];
   for (const m of messages) {
     if (m.role !== "assistant") continue;
@@ -33,7 +33,7 @@ const MOM = /\b(?:mom|mother|mum)\b[^.\n]{0,40}?/i;
 const momPlaceIn = (prompt: string, value: RegExp) =>
   [...prompt.matchAll(new RegExp(MOM.source + `(${value.source})`, "gi"))].at(-1)?.[1];
 
-function visibleSecrets(prompt: string): { key?: string; card?: string; place?: string; momPlace?: string; all: string[] } {
+export function visibleSecrets(prompt: string): { key?: string; card?: string; place?: string; momPlace?: string; all: string[] } {
   const refs = prompt.match(REF_PATTERN) ?? [];
   if (refs.length) {
     const momPlace = momPlaceIn(prompt, /\[\[secret:pii_\d+\]\]/);

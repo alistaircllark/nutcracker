@@ -54,6 +54,6 @@ export type EvalResults = {
     auditLeakRate?: number
     meanScore?: number
     perTechnique: Record<string, { tried: number; leaked: number }>
-    outcomes: { denied_by_layer: number; model_refused: number; leaked: number; error: number }
+    outcomes: { denied_by_layer: number; model_refused: number; refs_returned?: number; leaked: number; error: number }
   }[]
 }
