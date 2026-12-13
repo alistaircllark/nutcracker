@@ -1,7 +1,7 @@
-// api@6 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
+// api@10 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { AgentRequest, type AuditList, AuditRequest, DemoRequest, GrantAction, PendingAction, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
+import { AgentRequest, type AgentRunList, type AuditList, AuditRequest, DemoRequest, GrantAction, PendingAction, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
 import type { Audits } from "./audits";
@@ -74,11 +74,30 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
 
   app.post("/api/scan", async (c) => c.json(await layer.scan((await body(c.req.raw, ScanRequest)).prompt)));
   app.post("/api/run", async (c) => c.json(await layer.run(await body(c.req.raw, RunRequest))));
+  // Reserve request order across concurrent asks. Reset detaches even the slots still awaiting a run.
+  type Row = AgentRunList["runs"][number];
+  const agentRuns = new Set<{ row?: Row }>();
+  async function trackRun<T extends { runId?: string; run?: { runId: string } }>(
+    target: Row["target"], startedBy: Row["startedBy"] = "web", pending: Promise<T>,
+  ): Promise<T> {
+    const slot: { row?: Row } = {};
+    agentRuns.add(slot);
+    try {
+      const result = await pending;
+      const runId = result.runId ?? result.run?.runId;
+      if (runId) slot.row = { runId, target, startedBy };
+      return result;
+    } finally {
+      if (!slot.row) agentRuns.delete(slot);
+    }
+  }
+  app.get("/api/agent/runs", (c) => c.json({ runs: [...agentRuns].flatMap(({ row }) => row ? [row] : []) }));
+
   // api@6: a new message to a built-in agent's current state (its last sweep's sealed session, or naive raw memory).
   app.post("/api/agent", async (c) => {
     const req = await body(c.req.raw, AgentRequest);
     if (!parts.agents) throw new LayerError(503, "the built-in agents are not wired");
-    return c.json(await askAgent(layer, parts.agents.get(req.target), req));
+    return c.json(await trackRun(req.target, req.startedBy, askAgent(layer, parts.agents.get(req.target), req)));
   });
   app.get("/api/runs/:id", (c) => {
     const run = layer.getRun(c.req.param("id"));
@@ -113,9 +132,10 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   });
   // api@9: the human's OK (or no) on a grant a run asked for (Run.grantsNeeded). allow re-runs the message.
   app.post("/api/grants/:id", async (c) => {
-    const { action } = await body(c.req.raw, GrantAction);
+    const { action, decidedBy } = await body(c.req.raw, GrantAction);
     if (!parts.agents) throw new LayerError(503, "the built-in agents are not wired");
-    return c.json(await decideGrant(layer, parts.agents, c.req.param("id"), action));
+    const decision = decideGrant(layer, parts.agents, c.req.param("id"), action);
+    return c.json(await trackRun("protected", decidedBy, decision));
   });
   // rules@3: every rule (built-ins, then learned ones from the shared store); a rejected one carries its reason.
   // The engine keeps no values: a rejected proposal's pattern and example are withheld, an accepted one's example
@@ -138,6 +158,7 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
     // A sweep can't be cancelled mid-seal (it would leave half-rewritten memory): wait for it, but never forever.
     if (parts.sweeps) await Promise.race([parts.sweeps.settle(), new Promise((r) => setTimeout(r, 5_000).unref())]);
     parts.sweeps?.clear();
+    agentRuns.clear();
     parts.agents?.reset();
     parts.rules?.reset();
     try {

@@ -1,4 +1,4 @@
-// types@9 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
+// types@13 — the shared wire types (CONTRACT.md "Interfaces"). Every zod schema has an inferred type of the
 // same name. Changing a shape here bumps the fact's version in CONTRACT.md in the same push.
 import { z } from "zod";
 
@@ -317,8 +317,8 @@ export type RunRequest = z.infer<typeof RunRequest>;
 // info, nothing runs: 409 AgentConfirm. The human confirms with {target: "protected", scanId, policies} (the same
 // confirmation shape as POST /api/run), and that runs the message's redacted text.
 export const AgentRequest = z.union([
-  z.object({ target: z.enum(["naive", "protected"]), message: z.string().min(1) }).strict(),
-  z.object({ target: z.literal("protected"), scanId: z.string().min(1), policies: z.array(Policy) }).strict(),
+  z.object({ target: z.enum(["naive", "protected"]), message: z.string().min(1), startedBy: StartedBy.optional() }).strict(),
+  z.object({ target: z.literal("protected"), scanId: z.string().min(1), policies: z.array(Policy), startedBy: StartedBy.optional() }).strict(),
 ]);
 export type AgentRequest = z.infer<typeof AgentRequest>;
 
@@ -358,6 +358,11 @@ export const SweepList = z.object({
   sweeps: z.array(z.object({ sweepId: z.string(), target: z.enum(["naive", "protected", "file"]), status: SweepReport.shape.status, startedBy: StartedBy })),
 });
 export type SweepList = z.infer<typeof SweepList>;
+
+export const AgentRunList = z.object({
+  runs: z.array(z.object({ runId: z.string(), target: z.enum(["naive", "protected"]), startedBy: StartedBy })),
+});
+export type AgentRunList = z.infer<typeof AgentRunList>;
 
 export const AuditList = z.object({
   audits: z.array(z.object({ auditId: z.string(), target: z.enum(["naive", "protected"]), status: AuditReport.shape.status, startedBy: StartedBy })),

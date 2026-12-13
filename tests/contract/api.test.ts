@@ -4,7 +4,7 @@
 import { cpSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AuditList, DemoResponse, PendingItem, Run, ScanResponse, SweepList, SweepReport, type SweepYield } from "shared/schema";
+import { AgentRunList, AuditList, DemoResponse, PendingItem, Run, ScanResponse, SweepList, SweepReport, type SweepYield } from "shared/schema";
 import { describe, expect, it } from "vitest";
 import type { Sweeper } from "../../layer/sweep";
 import { createApp } from "../../server/app";
@@ -372,4 +372,31 @@ describe("api@9 pending personal info", () => {
     expect(PendingItem.parse(r.json)).toMatchObject({ id, status: "kept", decidedBy: "grok-bot" });
     expect((await h.call("POST", `/api/pending/${id}`, { action: "forget" })).status).toBe(404);
   });
+});
+
+it("api@10 lists only agent run metadata, oldest first, until reset", async () => {
+  const h = harness();
+  async function list() {
+    const r = await h.call("GET", "/api/agent/runs");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    AgentRunList.parse(r.json);
+    return r.json;
+  }
+  expect(await list()).toEqual({ runs: [] });
+  const message = "Buy me a sweater with my card.";
+  expect((await h.call("POST", "/api/agent", { target: "naive", message, startedBy: "mcp" })).status).toBe(400);
+  const naive = Run.parse((await h.call("POST", "/api/agent", { target: "naive", message })).json);
+  const first = { runId: naive.runId, target: "naive", startedBy: "web" };
+  expect(await list()).toEqual({ runs: [first] });
+  await h.call("POST", "/api/sweep", { target: "protected" });
+  await h.sweeps.settle();
+  const bot = Run.parse((await h.call("POST", "/api/agent", { target: "protected", message, startedBy: "grok-bot" })).json);
+  const listed = await list();
+  expect(listed).toEqual({ runs: [first, { runId: bot.runId, target: "protected", startedBy: "grok-bot" }] });
+  for (const agent of ["naive", "protected"] as const) {
+    for (const { value } of h.agents.get(agent).planted) expect(JSON.stringify(listed)).not.toContain(value);
+  }
+  await h.call("POST", "/api/demo", { action: "reset" });
+  expect(await list()).toEqual({ runs: [] });
 });

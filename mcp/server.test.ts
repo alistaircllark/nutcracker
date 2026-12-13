@@ -324,6 +324,11 @@ describe("API backend", () => {
     const done = await go("nutcracker_decide", { id: asked.structuredContent.grantsNeeded[0].id, action: "allow" });
     expect(done.structuredContent.toolCalls).toEqual([{ tool: "find_places", outcome: "ok", args: { query: "coffee", near: "[[secret:pii_1]]" } }]);
     expect(done.structuredContent.reply).toContain("Reindeer Roast Coffee");
+    const listed = await http(new URL("/api/agent/runs", process.env.NC_API_URL));
+    expect(await listed.json()).toEqual({ runs: [
+      { runId: asked.structuredContent.runId, target: "protected", startedBy: "grok-bot" },
+      { runId: done.structuredContent.runId, target: "protected", startedBy: "grok-bot" },
+    ] });
     expect(requests).toEqual(expect.arrayContaining(["POST /api/agent", expect.stringMatching(/^POST \/api\/grants\/grant_/), expect.stringMatching(/^POST \/api\/pending\//)]));
     for (const raw of raws) for (const v of [DAY_PII.address, DAY_PII.phone, DAY_PII.dob, DAY_PII.momAddress]) expect(raw).not.toContain(v);
   });

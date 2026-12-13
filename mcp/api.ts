@@ -164,7 +164,7 @@ export function apiBackend() {
   // api@9: POST /api/agent to the protected agent. A 409 with a question (a secret in the message) is relayed as is.
   async function runAsk({ message }: { target: "protected"; message: string }) {
     const response = await fetch(new URL("/api/agent", base), { redirect: "error", signal: AbortSignal.timeout(180_000), method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: "protected", message }) });
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: "protected", message, startedBy: "grok-bot" }) });
     const body = await response.json().catch(() => undefined) as unknown;
     if (response.ok) return askSummary(Run.parse(body));
     const confirm = AgentConfirm.safeParse(body);
