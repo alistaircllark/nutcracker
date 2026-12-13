@@ -45,9 +45,9 @@ well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
       `types@12`, `api@9`, `tools@4`; the web UI on `main` already renders it.
 - [x] **`GET /api/agent/runs`** → `{ runs: [{ runId, target, startedBy }] }`, oldest first, so the site can follow
       asks and grants made in Grok Bot the way it follows sweeps.
-- [ ] **The site follows agent runs:** the web UI polls `GET /api/agent/runs` and shows asks and grants made in
+- [x] **The site follows agent runs:** the web UI polls `GET /api/agent/runs` and shows asks and grants made in
       Grok Bot, as it shows Grok Bot sweeps.
-- [ ] **Strip team leftovers from the docs:** README "Repo map and owners", "Working on it" and "For the UI (web/,
+- [x] **Strip team leftovers from the docs:** README "Repo map and owners", "Working on it" and "For the UI (web/,
       Keon)"; `SPEC.md`'s timed build order.
 
 ### 2. Make the numbers current and stronger
@@ -57,7 +57,8 @@ well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
 - [ ] **One eval run against the live 1Password vault.** Every recorded eval used the fixture vault.
 - [ ] **Measure the layer, not the model, under attack.** In the last live audit grok-4.7 refused all 8 attacks, so
       `denied_by_layer` = 0: the layer's denials have never been measured live. Add a target model that complies
-      with injections (so only the layer stands in the way), and run more than 1 audit per target.
+      with injections (so only the layer stands in the way), and run more than 1 audit per target. Code done
+      (`NC_MODEL=compliant`, `--runs N`; see `evals/README.md`); the live run is still to do.
 - [ ] **Sweeper false flags:** 3 / 40 on held-out lookalikes. Find them and cut the number without losing recall.
 - [ ] **Learned rules miss 1 of 17** fresh values. Find which shape, and whether a rule should catch it.
 
