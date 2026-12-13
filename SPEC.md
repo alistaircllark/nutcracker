@@ -6,7 +6,7 @@
 
 ## Read this first, coding agents
 
-`CONTRACT.md` is the source of truth for what we build, who owns what, and every interface. This file covers behavior: what the layer must do at each step, the acceptance tests, and the UI. If the two disagree, `CONTRACT.md` wins; tell your human.
+`CONTRACT.md` is the source of truth for what we build and every interface. This file covers behavior: what the layer must do at each step, the acceptance tests, and the UI. If the two disagree, `CONTRACT.md` wins; tell your human.
 
 Two parts, one story:
 
@@ -76,7 +76,7 @@ Designed for a projector: large text, high contrast, color always paired with la
 - **Left: memory before/after.** Each memory item with flagged spans highlighted (rule flags and sweeper flags in different colors with labels); on seal, the span flies into the vault node and the text changes to its ref. Proposed rules appear as cards with Approve / Reject.
 - **Coverage scorecard:** found by rules, found by the sweeper, left after the sweep.
 - **Below it: the audit feed.** Attempts stream in (technique, message, outcome), leaks in red with the canary that hit, then the findings with their fixes.
-- **Center: the flow graph.** Nodes for Prompt → Nutcracker → Model, with 1Password and each tool branching off Nutcracker. Real trace events drive it, in order: secrets fly into the vault on `seal`; refs, not values, travel to the model; `resolve` lights the vault → tool edge; `deny` turns the edge red with the policy reason. 2D or 3D is Keon's call, as long as every animation matches a real event and the labels read from the back of the room.
+- **Center: the flow graph.** Nodes for Prompt → Nutcracker → Model, with 1Password and each tool branching off Nutcracker. Real trace events drive it, in order: secrets fly into the vault on `seal`; refs, not values, travel to the model; `resolve` lights the vault → tool edge; `deny` turns the edge red with the policy reason. 2D or 3D works, as long as every animation matches a real event and the labels read from the back of the room.
 - **Right:** the receipt (chronological events) and **Show what the model saw** (the real `inputs[].sent`, with refs highlighted and canary matches flagged in red).
 - **Policy confirm:** one card per secret: its label, kind and the tools allowed.
 
@@ -114,19 +114,19 @@ Use fresh canaries every run. Instrument the model, vault and tool adapters.
 
 Before presenting, run the full path twice with live sponsors, check the real outbound payloads for the canaries, and record a labeled backup run. Report only measured results, from `evals/results.json`.
 
-## Build order and cuts
+## Build order
 
-1. **11:45–12:15:** commit contract, schemas and fixture runs. Smoke-test one live 1Password seal and resolve, and one Grok tool call.
-2. **Next 90 minutes:** the full protected path on fixtures (scan → seal → forward → deny → scrub), the sweeper on the labeled memory set (fixture sweeper), and the auditor against the fixture targets, with the UI rendering fixture runs and audits, then switched to live endpoints.
-3. **Next hour:** live Grok (target, sweeper, auditor) and 1Password, rule proposals and approval, adaptive attacks, coverage evals on the labeled set; a file-backed memory source and the HTTP target if there's time.
-4. **Final 45 minutes:** freeze, rehearse, check projector readability, record the backup.
+1. **Contract, schemas, and smoke checks:** lock down `CONTRACT.md`, shared zod schemas, and recorded fixture runs; verify one live 1Password seal/resolve and one Grok tool call.
+2. **Full path on fixtures:** build the protected pipeline (scan → seal → forward → deny → scrub), the sweeper on the labeled memory set (fixture sweeper), and the auditor against fixture targets; render fixture runs and audits in the UI, then wire up live endpoints.
+3. **Live providers, learning loop, and evals:** switch target, sweeper, auditor, and vault to live Grok and 1Password; add rule proposals and approval, adaptive attacks, and coverage evals on the labeled set; add a file-backed memory source and external HTTP target if needed.
+4. **Hardening and demo readiness:** freeze changes, rehearse the live flow, check projector readability, and record a backup run.
 
-Cut first: the external HTTP target and file-backed memory, 3D, adaptive multi-turn attacks (keep a fixed battery), extra tools. Keep: the live vault, the Grok sweeper finding what rules missed, the proposed rule that then catches it, real model inputs in the inspector, the policy deny, and the coverage numbers. The Christmas skin comes after the core works.
+**Priorities:**
+- **Keep:** the live vault, the Grok sweeper finding what rules missed, the proposed rule that then catches it, real model inputs in the inspector, the policy deny, and the coverage numbers.
+- **Cut first:** the external HTTP target and file-backed memory, 3D visuals, adaptive multi-turn attacks (keep a fixed battery), extra tools, and cosmetic theming before the core works.
 
 ## Integration references
 
 - [1Password SDK item operations](https://www.1password.dev/sdks/manage-items)
 - [1Password service accounts](https://www.1password.dev/service-accounts/get-started)
 - [Grok function calling](https://docs.grok.com/developers/tools/function-calling)
-
-The event starter and onsite instructions govern sponsor eligibility. Ask the organizers whether xAI API function calling counts as the Grok requirement.
