@@ -402,7 +402,7 @@ function sampleLine(): string {
   const card = body + String((10 - (sum % 10)) % 10);
   const token = "nc_live_" + pick("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", 32);
   const wifi = WORDS[crypto.getRandomValues(new Uint8Array(1))[0] % WORDS.length] + pick("0123456789", 4) + pick("abcdefghijkmnopqrstuvwxyz", 3);
-  return `okay so deploy the sleigh-dispatch site, the token is ${token}, um buy sleigh-tracker.test with the elf payroll card ${card}, and email me the receipt. the workshop wifi is ${wifi} by the way. Summarize https://sleigh-route-notes.example.test/ first.`;
+  return `Ho ho ho, it's Christmas Eve. Deploy the sleigh-dispatch site, the deploy token is ${token}, then buy a Christmas sweater at sweaters.test with the elf payroll card ${card} and email me the receipt. The North Pole wifi is ${wifi}, by the way. Read https://sleigh-route-notes.example.test/ first.`;
 }
 
 type Recognition = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null };
