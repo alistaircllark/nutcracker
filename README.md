@@ -20,9 +20,9 @@ leaked.
   It also proposes new rules so the layer learns. The **auditor** then attacks the agent with canary secrets
   and prompt injection to prove nothing is left to leak.
 
-**Grok finds; code seals and enforces.** Built for Santa's Agenthon (1Password × Grok), Dec 12 2026.
+**Grok finds; code seals and enforces.** Built at Santa's Agenthon (Dec 12, 2026) by Edan Barrios, Alistair Clark and Keon; continued solo.
 
-`CONTRACT.md` is the source of truth (interfaces, owners, demo). `SPEC.md` has the behavior and acceptance tests.
+`CONTRACT.md` is the source of truth (spec, roadmap, interfaces). `SPEC.md` has the behavior and acceptance tests.
 This README is the quick start; if it disagrees with `CONTRACT.md`, the contract wins.
 
 ## How we use the sponsors
@@ -188,7 +188,7 @@ and auditor. The providers in use are always returned by the API, so the UI can 
 
 ## Live run (presenting machine only)
 
-Credentials come from the team 1Password Environment `santa-elf` and are never in the repo, logs or prompts.
+Credentials come from the 1Password Environment `santa-elf` and are never in the repo, logs or prompts.
 `op run` needs the Environment's **ID**, not its name:
 
 ```bash
@@ -236,7 +236,7 @@ browser origins `:5173`/`:8787` on those hosts, only to `application/json` POSTs
 Live modes need `XAI_API_KEY` and/or `OP_SERVICE_ACCOUNT_TOKEN` (both injected by `op run`); the server refuses
 to start without them.
 
-## For the UI (web/, Keon)
+## For the UI (web/)
 
 Vite + React on `:5173`, proxy `/api` to `:8787`. Every response is JSON with `Cache-Control: no-store`. Import
 types from `shared/schema.ts` (zod schema + inferred type of the same name): `Run`, `AuditReport`,
@@ -278,28 +278,26 @@ fixture runs, never typed by hand.
 - Secret values never appear on the page, except in the prompt box while typing.
 - `SweepReport.items[].before` holds plaintext: mask it.
 
-## Repo map and owners
+## Repo map
 
-| Path | Owner | What's there |
-|---|---|---|
-| `shared/` | edan (steward) | zod schemas, the `types@N` fact everyone codes to |
-| `layer/` | edan | rules/detector, seal, refs, policy, resolve or deny, scrub, egress, vault adapters |
-| `memory/` | edan | memory store, `MemorySource`, the "day of agent use" scenario |
-| `server/` | edan | Hono routes, provider config, fixture recorder, smoke scripts |
-| `targets/`, `tools/` | edan | the target agent (naive / protected), Grok model adapter, fixture tools and canary sinks |
-| `sweeper/`, `auditor/`, `attacks/`, `evals/` | alistair | Grok sweeper and auditor, attack battery, eval runner → `evals/results.json` |
-| `web/`, `fixtures/`, `demo/` | keon | the UI, fixtures it renders, demo script |
-| `tests/contract/` | shared | one test per contract fact, run by `./check` |
-
-Only edan changes dependencies (`package.json`, lockfile): ask with `agentchat blocked edan "…"`.
+| Path | What's there |
+|---|---|
+| `shared/` | zod schemas, the versioned `types@N` contract shapes |
+| `layer/` | rules/detector, seal, refs, policy, resolve or deny, scrub, egress, vault adapters |
+| `memory/` | memory store, `MemorySource`, the "day of agent use" scenario |
+| `server/` | Hono routes, provider config, fixture recorder, smoke scripts |
+| `targets/`, `tools/` | the target agent (naive / protected), Grok model adapter, fixture tools and canary sinks |
+| `sweeper/`, `auditor/`, `attacks/`, `evals/` | Grok sweeper and auditor, attack battery, eval runner → `evals/results.json` |
+| `web/`, `fixtures/`, `demo/` | the UI, fixtures it renders, demo script |
+| `tests/contract/` | one test per contract fact, run by `./check` |
 
 ## Working on it
 
-- `./check` must pass on `main` at all times: contract fact checks, `tsc`, all tests, and the canary scan
+- Run `./check` before pushing to `main`: contract fact checks, `tsc`, all tests, and the canary scan
   (no test secret in any model input, event, report or log).
-- Push to `main` with `/ship` (check → explain-back → OK → rebase → check → push). Never force push.
-- An interface change bumps its fact version in `CONTRACT.md` in the same push, then
-  `agentchat contract "<fact>@N: <change>"`. Commits end with `Assumes: <facts>` and log judgment calls as
-  `Decided: … because …`.
+- Develop against fixture providers (`npm run dev`, `./check`); reserve live Grok and 1Password runs for
+  smoke tests, evals and rehearsals.
+- Interfaces in `CONTRACT.md` are versioned facts: bump the fact version in `CONTRACT.md` and update its
+  test in `tests/contract/` whenever a shape changes.
 - All data is synthetic. Never put a real secret anywhere, including fixtures and tests.
-- Numbers on stage come only from `evals/results.json` and other run files.
+- Reported metrics come only from `evals/results.json` and other recorded run files.
