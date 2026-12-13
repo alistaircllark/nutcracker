@@ -60,7 +60,9 @@ well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
       with injections (so only the layer stands in the way), and run more than 1 audit per target. Code done
       (`NC_MODEL=compliant`, `--runs N`; see `evals/README.md`); the live run is still to do.
 - [ ] **Sweeper false flags:** 3 / 40 on held-out lookalikes. Find them and cut the number without losing recall.
-- [ ] **Learned rules miss 1 of 17** fresh values. Find which shape, and whether a rule should catch it.
+      None are rule hits; the next live eval names them (`coverage.falsePositives.ids`).
+- [x] **Learned rules miss 1 of 17** fresh values: `arrival-3`, a guest wifi password in prose; no rule added, a broad
+      wifi rule would flag ordinary network chatter (`evals/FINDINGS.md`).
 
 ### 3. Reach agents we didn't write (cut on the day)
 
