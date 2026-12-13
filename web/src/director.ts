@@ -2,7 +2,7 @@
 // Every move on the diagram is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
 // recorded fixture, when the page says so). Nothing is scripted here.
 import type { AuditFinding, AuditReport, Attempt, Finding, Flag, PermissionRisk, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
-import { ApiError, fixture, grantsOf, live, pendingOf, reachable, sample, type AgentConfirm, type Api, type GrantRequest, type Listed, type Pending, type TargetId } from "./api";
+import { ApiError, fixture, grantsOf, live, pendingOf, reachable, sample, type AgentConfirm, type AgentRunListed, type Api, type GrantRequest, type Listed, type Pending, type TargetId } from "./api";
 import type { Board, Catcher } from "./scene/board";
 
 export type Tone = "plain" | "rule" | "grok" | "ok" | "bad";
@@ -54,7 +54,8 @@ export type View = {
   grant: GrantRequest | null;
   /** A message for the agent that held a secret itself (api@9): sealed, not run, waiting to be confirmed. */
   confirm: AgentConfirm | null;
-  /** Who started what is on screen, when it was not this page: "grok-bot" when the server says so, else "outside". */
+  /** Who started what is on screen, when it was not this page: "grok-bot" when the server says so, else "outside".
+   *  A grant's re-run approved elsewhere is "grok-bot-approved" or "outside-approved" (api@10). */
   origin: string;
   inspector: boolean;
   /** Which evidence tab to show when the drawer is opened from a button ("" = leave it). */
@@ -110,6 +111,16 @@ function toolsOf(run: Run): string[] {
 }
 /** The MCP plugin's tag on what it starts. Anything else is not called Grok Bot. */
 const isGrokBot = (who?: string) => !!who && /^grok[-_ ]?bot$/i.test(who);
+/** The last thing the person said in one request to the agent (protected runs only: it is already redacted). */
+function lastSaid(sent: string | undefined): string {
+  try {
+    const body = JSON.parse(sent ?? "") as { messages?: { role?: string; content?: unknown }[] };
+    const user = (Array.isArray(body.messages) ? body.messages : []).filter((m) => m?.role === "user" && typeof m.content === "string");
+    return (user[user.length - 1]?.content as string | undefined) ?? "";
+  } catch {
+    return "";
+  }
+}
 /** What one request really said to the model, without the fixed system prompt (which names an example reference). */
 function saidTo(sent: string): string {
   try {
@@ -133,6 +144,12 @@ const KIND: Record<string, string> = { api_key: "API key", card: "Payment card",
 const isLearned = (label: string) => /^Learned rule\b/.test(label);
 const nice = (label: string, kind: string) => (isLearned(label) ? KIND[kind] ?? "Secret" : label);
 
+/** Who started what is on screen, in the server's own terms (startedBy / decidedBy). */
+export function originLabel(origin: string): string {
+  const where = origin.startsWith("grok-bot") ? "in Grok Bot" : "outside this page";
+  return origin.endsWith("-approved") ? `Approved ${where}` : `Started ${where}`;
+}
+
 export class Director {
   view: View = START;
   private subs = new Set<() => void>();
@@ -150,6 +167,8 @@ export class Director {
   private seenSweeps = new Set<string>();
   private seenAudits = new Set<string>();
   private listsSeen = false;
+  /** api@10: agent asks and grant re-runs already shown, or started by this page itself. */
+  private seenAgentRuns = new Set<string>();
   /** The sweep whose personal-info list is on screen, so choices made elsewhere can be picked up. */
   private sweepId = "";
   /** Raw values from the person's own message. Used only to mask them wherever they would show up again. */
@@ -297,15 +316,20 @@ export class Director {
   private async watchOthers() {
     const st = this.stage;
     if (!st || this.view.mode !== "demo" || this.api.kind !== "live") return;
-    let sweeps: Listed[] = [], audits: Listed[] = [];
+    let sweeps: Listed[] = [], audits: Listed[] = [], asks: AgentRunListed[] = [];
     try {
       sweeps = await this.api.listSweeps();
     } catch { /* an older server has no list route */ }
     try {
       audits = await this.api.listAudits();
     } catch { /* same */ }
+    try {
+      asks = await this.api.listAgentRuns();
+    } catch { /* same (a 404 is already an empty list) */ }
     if (this.stage !== st) return;
     if (!this.listsSeen) {
+      // An ask is finished by the time it is listed, so on the first look every one of them is history.
+      for (const r of asks) this.seenAgentRuns.add(r.id);
       // On the first look, history is history: only something still running is worth showing.
       for (const s of sweeps) if (s.status !== "running") this.seenSweeps.add(s.id);
       for (const a of audits) if (a.status !== "running") this.seenAudits.add(a.id);
@@ -338,7 +362,86 @@ export class Director {
         this.set({ origin: isGrokBot(a.startedBy) ? "grok-bot" : "outside" });
         await this.followAudit(a.id, target, ok);
       });
+      return;
     }
+    // api@10: an ask to the agent (or a grant's re-run) made somewhere else. This page's own are already seen.
+    const r = asks.find((x) => !this.seenAgentRuns.has(x.id));
+    if (r) {
+      this.seenAgentRuns.add(r.id);
+      void this.followAgentRun(r);
+    }
+  }
+
+  /** Play an ask that Grok Bot (or anything that is not this page) made, as if it had been asked here. */
+  private followAgentRun(r: AgentRunListed) {
+    const grok = isGrokBot(r.startedBy);
+    // A protected run that lands while this page waits on a grant is that grant's re-run: it was approved elsewhere.
+    const rerun = r.target === "protected" && !!this.view.grant;
+    const origin = `${grok ? "grok-bot" : "outside"}${rerun ? "-approved" : ""}`;
+    return this.flow(async (ok) => {
+      const run = ok(await this.api.getRun(r.id));
+      if (!run) return;
+      const st = this.s;
+      if (r.target === "naive") {
+        st.reset();
+        void st.showAttacker(false);
+        this.set({ ...this.blank(), act: "sweep", runMode: "unprotected", origin });
+        this.say(grok ? "Grok Bot asked the agent with no Nutcracker a question. Following it live." : "The agent with no Nutcracker was asked a question outside this page. Following it live.", "bad");
+        ok(await st.setGuard(false));
+        ok(await st.arrive("message", "raw"));
+        st.pace = 0.85;
+        await this.playExposed(run, ok);
+        return;
+      }
+      if (!(this.view.act === "sweep" && this.view.sweep.status === "done" && this.view.sweep.target === "protected")) {
+        st.reset();
+        void st.showAttacker(false);
+        this.set({ ...this.blank(), act: "sweep" });
+        await this.loadProtectedSweep(ok);
+      }
+      const asked = lastSaid(run.inputs[0]?.sent) || this.view.asked;
+      const g = this.view.grant;
+      this.set({ asked, origin, reply: "", exposure: null, leaks: 0, lines: [], grant: null, confirm: null, inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
+      const where = grok ? "in Grok Bot" : "outside this page";
+      this.say(rerun && g ? `Allowed ${where}: ${g.grant} may use ${g.label}, and nothing else may. The agent tries again.` : grok ? "Grok Bot asked the agent something. Following it live." : "The agent was asked something outside this page. Following it live.", rerun ? "ok" : "plain");
+      st.clearTools();
+      st.pace = 0.85;
+      ok(await st.arrive("message"));
+      await this.afterAsk(run, ok);
+    });
+  }
+
+  /** The protected agent's last finished sweep, so an ask made elsewhere has its memory and vault on screen. */
+  private async loadProtectedSweep(ok: <T>(v: T) => T) {
+    try {
+      const done = (await this.api.listSweeps()).filter((x) => x.target === "protected" && x.status === "done");
+      const last = done[done.length - 1];
+      if (!last) return;
+      const report = ok(await this.api.getSweep(last.id));
+      this.sweepId = last.id;
+      this.seenSweeps.add(last.id);
+      this.learn(report.providers);
+      const sealed: Secret[] = (report.flags ?? []).filter((f) => f.ref && f.status === "sealed").map((f) => ({
+        key: f.ref!, label: nice(f.label, f.kind), learned: isLearned(f.label), kind: f.kind, by: f.by === "sweeper" ? "grok" : "rule", state: "sealed", allow: null, reason: "", where: "", used: [], blocked: [],
+      }));
+      this.set({
+        secrets: sealed,
+        sweep: { status: "done", items: report.items, coverage: report.coverage, rules: report.rules, times: this.view.sweep.times + 1, target: report.target, permissions: report.permissions ?? [] },
+        pending: pendingOf(report),
+      });
+    } catch (e) {
+      if (e === STOP) throw e;
+      // Without it the run still plays: its own policies name every sealed secret.
+    }
+  }
+
+  /** Remember a run this page started, so the agent-runs list never plays it a second time. */
+  private own<T>(p: Promise<T>, idOf: (v: T) => string | undefined): Promise<T> {
+    return p.then((v) => {
+      const id = idOf(v);
+      if (id) this.seenAgentRuns.add(id);
+      return v;
+    });
   }
 
   /** Show who we are waiting on while a slow call (a live model, a live vault) is in flight. */
@@ -449,6 +552,7 @@ export class Director {
     this.listsSeen = false;
     this.seenSweeps.clear();
     this.seenAudits.clear();
+    this.seenAgentRuns.clear();
     const act = this.view.act;
     this.set({ ...this.blank(), act, busy: false, providers: {}, learned: [] });
     const up = await this.connect();
@@ -784,10 +888,18 @@ export class Director {
       this.say("An agent with no Nutcracker, after a normal day of use. Someone asks it a plain question.", "bad");
       ok(await st.setGuard(false));
       const arriving = st.arrive("message", "raw");
-      const pending = this.api.ask("naive", EXPOSED_LINE);
+      const pending = this.own(this.api.ask("naive", EXPOSED_LINE), (r) => r?.runId);
       ok(await arriving);
       st.pace = 0.85;
       const run = ok(await this.waitOn("agent", pending));
+      await this.playExposed(run, ok);
+    });
+  }
+
+  /** One answer from the agent with no Nutcracker: what its request carried, by the server's own measure. */
+  private async playExposed(run: Run, ok: <T>(v: T) => T) {
+    {
+      const st = this.s;
       this.learn({ model: run.providers.model });
       const e = run.exposure, n = e?.secretsToModel ?? null;
       const kinds = new Map<string, number>();
@@ -800,7 +912,7 @@ export class Director {
       this.say(n
         ? `With no Nutcracker, that one question sent the agent ${n} secret ${n === 1 ? "value" : "values"} in plain text: everything it remembers. Anyone who can read that request has them too.`
         : n === 0 ? "The server measured 0 secret values in that request." : "The agent was sent its raw memory.", n ? "bad" : "plain");
-    });
+    }
   }
 
   /**
@@ -812,12 +924,12 @@ export class Director {
     if (!text || this.view.sweep.status !== "done") return Promise.resolve();
     return this.flow(async (ok) => {
       const st = this.s;
-      this.set({ asked: text, reply: "", exposure: null, leaks: 0, lines: [], grant: null, confirm: null, inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
+      this.set({ asked: text, origin: "", reply: "", exposure: null, leaks: 0, lines: [], grant: null, confirm: null, inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
       this.say("A new message for the agent.");
       st.clearTools();
       st.pace = 0.85;
       const arriving = st.arrive("message");
-      const pending: Promise<Run | ApiError> = this.api.ask("protected", text).catch((e: unknown) => {
+      const pending: Promise<Run | ApiError> = this.own(this.api.ask("protected", text), (r) => r?.runId).catch((e: unknown) => {
         if (e instanceof ApiError) return e;
         throw e;
       });
@@ -861,8 +973,8 @@ export class Director {
     return this.flow(async (ok) => {
       const st = this.s, tool = g.grant.split(".")[0];
       this.say(action === "allow" ? `Allowed: ${g.grant} may use ${g.label}, and nothing else may. The agent tries again.` : `Denied. ${tool} does not get ${g.label}.`, action === "allow" ? "ok" : "bad");
-      const res = ok(await this.waitOn("layer", this.api.decideGrant(g.id, action)));
-      this.set({ grant: null });
+      const res = ok(await this.waitOn("layer", this.own(this.api.decideGrant(g.id, action), (r) => r?.run?.runId)));
+      this.set({ grant: null, origin: "" });
       if (res.status !== "allowed" || !res.run) return;
       st.clearTools();
       this.set({ reply: "", exposure: null, lines: [], inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
@@ -882,9 +994,9 @@ export class Director {
       return Promise.resolve();
     }
     return this.flow(async (ok) => {
-      this.set({ confirm: null });
+      this.set({ confirm: null, origin: "" });
       this.say("Confirmed. The agent gets the message with references where the secrets were.");
-      const run = ok(await this.waitOn("agent", this.api.askConfirmed(c.confirm.scanId, c.confirm.proposed)));
+      const run = ok(await this.waitOn("agent", this.own(this.api.askConfirmed(c.confirm.scanId, c.confirm.proposed), (r) => r?.runId)));
       await this.afterAsk(run, ok);
     });
   }

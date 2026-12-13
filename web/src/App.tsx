@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import results from "../../evals/results.json";
-import { ASK_LINE, ASK_MOM_LINE, SECRET_SHAPES_G, VAULT_LINE, director, human, type Act, type Secret, type Segment, type View } from "./director";
+import { ASK_LINE, ASK_MOM_LINE, SECRET_SHAPES_G, VAULT_LINE, director, human, originLabel, type Act, type Secret, type Segment, type View } from "./director";
 import { Antler, Check, Cross, Eye, Jaw, KindIcon, Lock, Mic, Person, Redo, Scroll, Send, Skip } from "./icons";
 import { Board } from "./scene/board";
 import { YARN, drawSweater, numberBitmap, paintBitmap } from "./scene/knit";
@@ -576,7 +576,7 @@ function Dock({ view }: { view: View }) {
 
   return (
     <section className="dock" aria-label="What is happening">
-      {view.origin && view.act !== "say" && <p className={`origin ${view.origin === "grok-bot" ? "grok" : ""}`}><Antler />{view.origin === "grok-bot" ? "Started in Grok Bot" : "Started outside this page"}</p>}
+      {view.origin && view.act !== "say" && <p className={`origin ${view.origin.startsWith("grok-bot") ? "grok" : ""}`}><Antler />{originLabel(view.origin)}</p>}
       <p className={`caption ${view.caption.tone}`} role="status">{view.caption.text}</p>
       {controls}
       {busy && <button className="skip" onClick={() => director.skip()}><Skip />Skip ahead</button>}
