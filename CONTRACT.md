@@ -34,6 +34,10 @@ All data is synthetic, with fresh canaries every run.
 
 Ordered. Each item is done when it runs (a test or a real run), and its numbers come from a run file.
 
+**v1.0 finish line** (sections 1, 2, 4's video, and 5): the full demo (beats 1–6 plus the personal-info beat) runs live
+end to end twice in a row, every README number comes from a fresh eval run, the video is cut, and the README reads
+well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
+
 ### 1. Land what was in flight
 
 - [x] **Merge `pii-consent`**. Personal info becomes the owner's call: pending items
@@ -41,6 +45,8 @@ Ordered. Each item is done when it runs (a test or a real run), and its numbers 
       `types@12`, `api@9`, `tools@4`; the web UI on `main` already renders it.
 - [x] **`GET /api/agent/runs`** → `{ runs: [{ runId, target, startedBy }] }`, oldest first, so the site can follow
       asks and grants made in Grok Bot the way it follows sweeps.
+- [ ] **The site follows agent runs:** the web UI polls `GET /api/agent/runs` and shows asks and grants made in
+      Grok Bot, as it shows Grok Bot sweeps.
 - [ ] **Strip team leftovers from the docs:** README "Repo map and owners", "Working on it" and "For the UI (web/,
       Keon)"; `SPEC.md`'s timed build order.
 
@@ -67,6 +73,13 @@ Ordered. Each item is done when it runs (a test or a real run), and its numbers 
 
 - [ ] **The video:** captions (the TODO in `video/README.md`), then a final cut with `video/cut.sh`.
 - [ ] **The Christmas skin** as a demo scenario on top of the core.
+
+### 5. Ship v1.0
+
+- [ ] **Two live rehearsals** (`op run --environment <id> -- npm run dev:live`, MCP, site, extension): every beat,
+      outbound payloads checked for canaries.
+- [ ] **README for a stranger:** what it is, measured results, how to run with and without keys. Tag `v1.0`; set the
+      GitHub description.
 
 ## Stack
 
