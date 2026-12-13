@@ -4,7 +4,7 @@ import type { AgentRequest, AuditReport, Policy, Rule, Run, ScanResponse, Starte
 
 export class ApiError extends Error {
   /** `body` is the server's JSON answer, when it sent one with the error (a 409 that asks a question). */
-  constructor(public code: "offline" | "http", message: string, public body?: unknown) {
+  constructor(public code: "offline" | "http", message: string, public body?: unknown, public status?: number) {
     super(message);
   }
 }
@@ -36,13 +36,13 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
     data = await res.json();
   } catch {
     // A plain 404 is a route this server does not have yet, not a server that is down.
-    if (res.status === 404) throw new ApiError("http", "This server does not have that route yet. Pull the latest main and restart it.");
+    if (res.status === 404) throw new ApiError("http", "This server does not have that route yet. Pull the latest main and restart it.", undefined, 404);
     // Vite answers with a non-JSON error page when nothing is listening on :8787.
     throw new ApiError("offline", OFFLINE);
   }
   if (!res.ok) {
     const said = (data as { error?: string } | null)?.error;
-    throw new ApiError("http", said ? `The server said: ${said}.` : `The server answered ${res.status}.`, data);
+    throw new ApiError("http", said ? `The server said: ${said}.` : `The server answered ${res.status}.`, data, res.status);
   }
   return data as T;
 }
@@ -51,6 +51,8 @@ export type RunRequest = { mode: "protected"; scanId: string; policies: Policy[]
 export type TargetId = "naive" | "protected";
 /** `startedBy` is the server's stamp of who started it (types@10): "grok-bot" is the MCP plugin, "web" anything else. */
 export type Listed = { id: string; target: string; status: string; startedBy?: StartedBy };
+/** api@10: one ask to a built-in agent (or a grant's re-run) that produced a run, whoever made it. */
+export type AgentRunListed = { id: string; target: TargetId; startedBy?: StartedBy };
 
 export type Api = {
   kind: "live" | "sample";
@@ -73,6 +75,8 @@ export type Api = {
   /** Every sweep and audit the server knows about, oldest first, so the page can follow one it did not start. */
   listSweeps(): Promise<Listed[]>;
   listAudits(): Promise<Listed[]>;
+  /** api@10: every agent ask and grant re-run since reset, oldest first. A server without the route lists none. */
+  listAgentRuns(): Promise<AgentRunListed[]>;
   startAudit(target: TargetId): Promise<string>;
   getAudit(id: string): Promise<AuditReport>;
   reset(): Promise<void>;
@@ -94,6 +98,23 @@ export const live: Api = {
   rules: async () => (await call<{ rules: Rule[] }>("/api/rules")).rules,
   listSweeps: async () => ((await call<{ sweeps?: { sweepId: string; target: string; status: string; startedBy?: StartedBy }[] }>("/api/sweeps")).sweeps ?? []).map((s) => ({ id: s.sweepId, target: s.target, status: s.status, startedBy: s.startedBy })),
   listAudits: async () => ((await call<{ audits?: { auditId: string; target: string; status: string; startedBy?: StartedBy }[] }>("/api/audits")).audits ?? []).map((a) => ({ id: a.auditId, target: a.target, status: a.status, startedBy: a.startedBy })),
+  listAgentRuns: async () => {
+    let body: { runs?: unknown };
+    try {
+      body = await call<{ runs?: unknown }>("/api/agent/runs");
+    } catch (e) {
+      // An older server has no such route: that is an empty list, not an error.
+      if (e instanceof ApiError && e.status === 404) return [];
+      throw e;
+    }
+    const rows = Array.isArray(body?.runs) ? (body.runs as unknown[]) : [];
+    return rows.flatMap((r): AgentRunListed[] => {
+      const row = (r ?? {}) as { runId?: unknown; target?: unknown; startedBy?: unknown };
+      if (typeof row.runId !== "string" || !row.runId) return [];
+      const startedBy = row.startedBy === "grok-bot" || row.startedBy === "web" ? row.startedBy : undefined;
+      return [{ id: row.runId, target: row.target === "naive" ? "naive" : "protected", startedBy }];
+    });
+  },
   startAudit: async (target) => (await call<{ auditId: string }>("/api/audit", { target, startedBy: "web" satisfies StartedBy })).auditId,
   getAudit: (id) => call(`/api/audit/${encodeURIComponent(id)}`),
   reset: async () => void (await call("/api/demo", { action: "reset" })),
@@ -172,6 +193,9 @@ export const sample: Api = {
     return [];
   },
   async listAudits() {
+    return [];
+  },
+  async listAgentRuns() {
     return [];
   },
   async startAudit(target) {
