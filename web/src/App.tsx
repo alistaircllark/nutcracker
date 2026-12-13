@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import results from "../../evals/results.json";
-import { ASK_LINE, SECRET_SHAPES_G, VAULT_LINE, director, human, type Act, type Secret, type Segment, type View } from "./director";
-import { Antler, Check, Cross, Eye, Jaw, KindIcon, Lock, Mic, Redo, Scroll, Send, Skip } from "./icons";
+import { ASK_LINE, ASK_MOM_LINE, SECRET_SHAPES_G, VAULT_LINE, director, human, type Act, type Secret, type Segment, type View } from "./director";
+import { Antler, Check, Cross, Eye, Jaw, KindIcon, Lock, Mic, Person, Redo, Scroll, Send, Skip } from "./icons";
 import { Board } from "./scene/board";
 import { YARN, drawSweater, numberBitmap, paintBitmap } from "./scene/knit";
 
@@ -279,7 +279,9 @@ function Demo({ view }: { view: View }) {
 
 function Blocked({ view }: { view: View }) {
   const sealed = view.secrets.filter((s) => s.state === "sealed");
-  const rule = sealed.filter((s) => s.by === "rule").length, grok = sealed.length - rule;
+  const rule = sealed.filter((s) => s.by === "rule").length, grok = sealed.filter((s) => s.by === "grok").length, own = sealed.filter((s) => s.by === "owner").length;
+  // Personal info has its own block at the top, so a sealed piece is not listed a second time below.
+  const listed = view.secrets.filter((s) => s.by !== "owner" || !view.pending.some((x) => x.ref === s.key));
   const vault = director.vaultName(), risks = view.sweep.permissions.length;
   const stored = view.secrets.filter((s) => s.by === "vault");
   const pointing = !sealed.length && stored.length > 0;
@@ -289,7 +291,7 @@ function Blocked({ view }: { view: View }) {
         <KnitNumber n={pointing ? 0 : sealed.length} />
         <div>
           <h2>{pointing ? "secrets in the message" : sealed.length === 1 ? "secret blocked" : "secrets blocked"}</h2>
-          <p>{pointing ? `It points at ${stored.length === 1 ? "a key" : "keys"} already in ${vault}` : sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}` : view.runMode === "unprotected" ? "Nothing stood between the agent and its secrets" : "Kept out of the agent's context"}</p>
+          <p>{pointing ? `It points at ${stored.length === 1 ? "a key" : "keys"} already in ${vault}` : sealed.length ? `${rule} by the rules, ${grok} by ${director.scoutName()}${own ? `, ${own} by its owner's choice` : ""}` : view.runMode === "unprotected" ? "Nothing stood between the agent and its secrets" : "Kept out of the agent's context"}</p>
         </div>
       </div>
       {view.exposure !== null && (
@@ -313,17 +315,49 @@ function Blocked({ view }: { view: View }) {
           </span>
         </p>
       )}
-      {view.secrets.length === 0 ? (
-        <p className="empty">Each secret shows up here as it is caught, with who caught it and which tool may use it.</p>
+      {view.pending.length > 0 && (
+        <div className="personal">
+          <h3><Person />Personal info: its owner decides</h3>
+          <ul>
+            {view.pending.map((x) => {
+              const s = view.secrets.find((y) => y.key === x.ref);
+              return (
+                <li key={x.id} data-status={x.status}>
+                  <div className="top">
+                    <strong>{x.label}</strong>
+                    {x.status !== "pending" && <span className="by owner">{x.decidedBy === "grok-bot" ? "In Grok Bot" : "On this page"}</span>}
+                  </div>
+                  {x.status === "pending" && (
+                    <div className="choices" role="group" aria-label={`What to do with ${x.label}`}>
+                      <button onClick={() => void director.decidePending(x.id, "seal")} disabled={view.busy}>Seal</button>
+                      <button onClick={() => void director.decidePending(x.id, "keep")} disabled={view.busy}>Keep</button>
+                      <button onClick={() => void director.decidePending(x.id, "forget")} disabled={view.busy}>Forget</button>
+                    </div>
+                  )}
+                  {x.status === "sealed" && <p className="st sealed"><Lock />Sealed in {vault}</p>}
+                  {x.status === "kept" && <p className="st">Kept in the agent's memory</p>}
+                  {x.status === "forgotten" && <p className="st stop"><Cross />Removed from the agent's memory</p>}
+                  {x.status === "sealed" && s?.allow && <p className="pol">{s.allow.length ? <>Only <code>{s.allow.join(", ")}</code> may use it</> : "No tool may use it yet"}</p>}
+                  {s?.used.map((t) => <p key={`u${t}`} className="st sealed"><Check />Real value handed to <code>{t}</code></p>)}
+                  {s?.blocked.map((t) => <p key={`b${t}`} className="st stop"><Cross />Denied to <code>{t}</code></p>)}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {listed.length === 0 ? (
+        view.pending.length === 0 && <p className="empty">Each secret shows up here as it is caught, with who caught it and which tool may use it.</p>
       ) : (
         <ul className="secrets">
-          {view.secrets.map((s) => (
+          {listed.map((s) => (
             <li key={s.key} data-by={s.by} data-state={s.state}>
               <span className="ico"><KindIcon kind={s.kind} /></span>
               <div>
                 <div className="top">
                   <strong>{s.label}</strong>
                   {s.by === "vault" ? <span className="by vault"><Lock />Vault</span>
+                    : s.by === "owner" ? <span className="by owner"><Person />Owner</span>
                     : s.state !== "found" && <span className={`by ${s.by}`}>{s.by === "rule" ? <Jaw /> : <Antler />}{s.by === "rule" ? (s.learned ? "Learned rule" : "Rule") : view.providers.sweeper === "grok" ? "Grok" : "Scout"}</span>}
                 </div>
                 {s.state === "found" && <p className="st">Not checked yet</p>}
@@ -447,7 +481,9 @@ function Dock({ view }: { view: View }) {
   const busy = view.busy, sample = view.source === "sample";
   const rule = view.sweep.rules.find((r) => r.status === "proposed"), settled = view.sweep.rules.find((r) => r.status !== "proposed");
   // api@6: the protected agent can be asked to use what its swept memory and the vault already hold.
-  const canAsk = !sample && view.sweep.status === "done" && view.sweep.target === "protected" && !rule;
+  const canAsk = !sample && view.sweep.status === "done" && view.sweep.target === "protected" && !rule && !view.grant && !view.confirm;
+  // Personal info about Mom that its owner sealed: the question that needs it is one click away.
+  const mom = view.pending.some((x) => x.status === "sealed" && /mom/i.test(x.about));
   const settledNote = !settled ? "" : settled.status === "approved"
     ? (sample ? "Rule approved. Seeing it catch something needs the live server." : "Rule approved. A fresh sweep should show it caught by a rule.")
     : settled.reason ? `A proposed rule was rejected by the safety checks: ${settled.reason}` : "Rule rejected.";
@@ -498,6 +534,16 @@ function Dock({ view }: { view: View }) {
           <button className="btn" onClick={() => void director.decideRule(rule.id, "reject")} disabled={busy}><Cross />Reject it</button>
         </div>
       </div>
+    ) : view.grant ? (
+      <div className="row">
+        <button className="btn primary" onClick={() => void director.decideGrant("allow")} disabled={busy}><Check />Allow it</button>
+        <button className="btn" onClick={() => void director.decideGrant("deny")} disabled={busy}><Cross />Deny</button>
+      </div>
+    ) : view.confirm ? (
+      <div className="row">
+        <button className="btn primary" onClick={() => void director.confirmAsk(true)} disabled={busy}><Check />Confirm and run</button>
+        <button className="btn" onClick={() => void director.confirmAsk(false)} disabled={busy}><Cross />Don't send it</button>
+      </div>
     ) : (
       <>
         {canAsk && (
@@ -507,6 +553,7 @@ function Dock({ view }: { view: View }) {
           </form>
         )}
         <div className="row">
+          {canAsk && mom && <button className="link" onClick={() => setAsk(ASK_MOM_LINE)} disabled={busy}>Ask about a sweater for Mom</button>}
           <button className={`btn ${canAsk ? "" : "primary"}`} onClick={() => void director.sweep("naive")} disabled={busy || (sample && view.sweep.times > 0 && !!settled)}>
             {view.sweep.status === "running" ? "Sweeping…" : view.sweep.status === "done" ? "Sweep a fresh day of memory" : "Sweep the agent's memory"}
           </button>

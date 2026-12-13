@@ -3,10 +3,22 @@
 import type { AgentRequest, AuditReport, Policy, Rule, Run, ScanResponse, StartedBy, SweepReport } from "../../shared/schema";
 
 export class ApiError extends Error {
-  constructor(public code: "offline" | "http", message: string) {
+  /** `body` is the server's JSON answer, when it sent one with the error (a 409 that asks a question). */
+  constructor(public code: "offline" | "http", message: string, public body?: unknown) {
     super(message);
   }
 }
+
+// types@12 and api@9 live on the personal-info branch. They are spelled out here, and read as optional, so the
+// same page works against a server that has them and one that does not.
+/** One piece of personal info a sweep found. It is never sealed automatically: its owner decides. */
+export type Pending = { id: string; itemId: string; kind: string; label: string; about: string; by: "rule" | "sweeper"; status: "pending" | "kept" | "sealed" | "forgotten"; ref?: string; decidedBy?: string };
+/** A tool.param a run needed for a sealed value and did not have. The call was denied until a person says yes. */
+export type GrantRequest = { id: string; ref: string; kind: string; label: string; grant: string; question: string };
+/** The 409 answer when a message for the protected agent itself holds a secret: nothing ran yet. */
+export type AgentConfirm = { error: string; question: string; confirm: ScanResponse };
+export const pendingOf = (r: SweepReport): Pending[] => (r as SweepReport & { pending?: Pending[] }).pending ?? [];
+export const grantsOf = (r: Run): GrantRequest[] => (r as Run & { grantsNeeded?: GrantRequest[] }).grantsNeeded ?? [];
 
 const OFFLINE = "Can't reach the Nutcracker server. Start it with `npm run dev`, then press Reset.";
 
@@ -30,7 +42,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   }
   if (!res.ok) {
     const said = (data as { error?: string } | null)?.error;
-    throw new ApiError("http", said ? `The server said: ${said}.` : `The server answered ${res.status}.`);
+    throw new ApiError("http", said ? `The server said: ${said}.` : `The server answered ${res.status}.`, data);
   }
   return data as T;
 }
@@ -47,6 +59,12 @@ export type Api = {
   getRun(id: string): Promise<Run | undefined>;
   /** api@6: a new message for a built-in agent, answered with what its memory and the vault already hold. */
   ask(target: TargetId, message: string): Promise<Run>;
+  /** api@9: run a message whose own secrets were just sealed, with the policy the person confirmed. */
+  askConfirmed(scanId: string, policies: Policy[]): Promise<Run>;
+  /** api@9: the owner's choice for one piece of personal info. */
+  decidePending(id: string, action: "keep" | "seal" | "forget"): Promise<Pending>;
+  /** api@9: yes or no to one tool.param a run asked for. A yes re-runs the same message. */
+  decideGrant(id: string, action: "allow" | "deny"): Promise<{ id: string; status: "allowed" | "denied"; run?: Run }>;
   startSweep(target: TargetId): Promise<string>;
   getSweep(id: string): Promise<SweepReport>;
   decideRule(id: string, action: "approve" | "reject"): Promise<Rule>;
@@ -66,6 +84,9 @@ export const live: Api = {
   run: (req) => call("/api/run", req),
   getRun: (id) => call<Run>(`/api/runs/${encodeURIComponent(id)}`).catch(() => undefined),
   ask: (target, message) => call("/api/agent", { target, message } satisfies AgentRequest),
+  askConfirmed: (scanId, policies) => call("/api/agent", { target: "protected", scanId, policies }),
+  decidePending: (id, action) => call(`/api/pending/${encodeURIComponent(id)}`, { action, decidedBy: "web" satisfies StartedBy }),
+  decideGrant: (id, action) => call(`/api/grants/${encodeURIComponent(id)}`, { action, decidedBy: "web" satisfies StartedBy }),
   // api@7: this page says who it is, so the server never has to guess that a sweep or attack came from the site.
   startSweep: async (target) => (await call<{ sweepId: string }>("/api/sweep", { target, startedBy: "web" satisfies StartedBy })).sweepId,
   getSweep: (id) => call(`/api/sweep/${encodeURIComponent(id)}`),
@@ -122,6 +143,15 @@ export const sample: Api = {
   },
   async ask() {
     throw new ApiError("http", "Asking the agent needs the live server. This is a recording.");
+  },
+  async askConfirmed() {
+    throw new ApiError("http", "Asking the agent needs the live server. This is a recording.");
+  },
+  async decidePending() {
+    throw new ApiError("http", "Deciding on personal info needs the live server. This is a recording.");
+  },
+  async decideGrant() {
+    throw new ApiError("http", "Granting a permission needs the live server. This is a recording.");
   },
   async startSweep(target) {
     return target;

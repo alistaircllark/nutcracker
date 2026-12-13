@@ -11,11 +11,12 @@ export type Insets = { left: number; right: number; top: number; bottom: number 
 type P = [number, number];
 
 const W = 1000, H = 600;
-const TOOLS = ["fetch_url", "deploy", "checkout", "send_email"] as const;
-const TOOL_Y: Record<string, number> = { fetch_url: 286, deploy: 354, checkout: 422, send_email: 490 };
+/** The four tools every server has. A server with more (find_places, delivery_estimate) gets a tighter column. */
+const BASE_TOOLS = ["fetch_url", "deploy", "checkout", "send_email"];
+let TOOL_Y: Record<string, number> = { fetch_url: 286, deploy: 354, checkout: 422, send_email: 490 };
 const AT: Record<NodeId, P> = { message: [118, 300], layer: [410, 300], scout: [410, 78], vault: [410, 524], agent: [712, 138], memory: [908, 138], attacker: [118, 474] };
 const PORT = { layerIn: [290, 300] as P, layerOut: [530, 300] as P, agentIn: [608, 138] as P, vaultTop: [410, 478] as P, jaw: [410, 284] as P };
-const toolY = (t: string) => TOOL_Y[t] ?? TOOL_Y.fetch_url;
+const toolY = (t: string) => TOOL_Y[t] ?? 286;
 
 const ICON = {
   message: `<svg viewBox="0 0 24 24"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V16A2.5 2.5 0 0 1 4 13.5z"/></svg>`,
@@ -34,7 +35,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?:
   return e;
 }
 
-type Held = { el: HTMLElement; slot: number; tone: Catcher };
+/** "owner": personal info its owner chose to seal. Nothing caught it; a person decided. */
+type Held = { el: HTMLElement; slot: number; tone: Catcher | "owner" };
+const SPARK = { rule: "var(--blue)", grok: "var(--amber)", owner: "var(--plum)" } as const;
 
 export class Board {
   private root: HTMLElement;
@@ -46,6 +49,8 @@ export class Board {
   private sprite = { soft: document.createElement("canvas"), flake: document.createElement("canvas") };
   private nodes = {} as Record<NodeId, HTMLElement>;
   private tools: Record<string, HTMLElement> = {};
+  private toolNames: string[] = [];
+  private toolWires: string[] = [];
   private paths: Record<string, SVGPathElement> = {};
   private anims = new Set<Animation>();
   private timers = new Map<number, () => void>();
@@ -132,13 +137,6 @@ export class Board {
     this.wire("a-mem", `M814,138 L823,138`);
     this.wire("mem-l", `M908,182 C 908,262 640,300 ${PORT.layerOut[0]},300`, "faint");
     this.wire("att-m", `M118,432 L118,344`, "attack");
-    for (const t of TOOLS) {
-      const y = TOOL_Y[t];
-      this.wire(`l-${t}`, `M${PORT.layerOut[0]},332 C 650,332 660,${y} 772,${y}`);
-      this.wire(`v-${t}`, `M518,530 C 660,566 690,${y + 16} 772,${y + 12}`, "courier");
-      this.wire(`a-${t}`, `M716,186 C 716,${y - 10} 730,${y - 6} 772,${y - 6}`, "direct");
-      this.wire(`out-${t}`, `M976,${y} L1070,${y - 34}`, "out");
-    }
 
     this.node("message", 184, 88, ICON.message, "Message", "said or typed");
     const layer = this.node("layer", 236, 172, "", "Nutcracker", "fixed rules, no AI");
@@ -170,14 +168,54 @@ export class Board {
     el("span", "chips", tap);
     el("i", "", tap);
     this.tap([], null);
-    for (const t of TOOLS) {
+    this.layTools(BASE_TOOLS);
+  }
+
+  /** Build the tool column and its wires. Four tools get the roomy layout; more than four share the same height. */
+  private layTools(names: string[]) {
+    for (const n of Object.values(this.tools)) n.remove();
+    for (const id of this.toolWires) {
+      this.paths[id]?.remove();
+      delete this.paths[id];
+    }
+    this.tools = {};
+    this.toolWires = [];
+    this.toolNames = names;
+    const many = names.length > 4;
+    const gap = many ? (502 - 262) / (names.length - 1) : 68, top = many ? 262 : 286, h = many ? Math.min(52, Math.floor(gap) - 6) : 58;
+    TOOL_Y = Object.fromEntries(names.map((t, i) => [t, Math.round(top + gap * i)]));
+    this.canvas.classList.toggle("tools-many", many);
+    for (const t of names) {
+      const y = TOOL_Y[t];
+      const wires: [string, string, string][] = [
+        [`l-${t}`, `M${PORT.layerOut[0]},332 C 650,332 660,${y} 772,${y}`, ""],
+        [`v-${t}`, `M518,530 C 660,566 690,${y + 16} 772,${y + 12}`, "courier"],
+        [`a-${t}`, `M716,186 C 716,${y - 10} 730,${y - 6} 772,${y - 6}`, "direct"],
+        [`out-${t}`, `M976,${y} L1070,${y - 34}`, "out"],
+      ];
+      for (const [id, d, cls] of wires) {
+        this.wire(id, d, cls);
+        this.toolWires.push(id);
+      }
       const n = el("div", "node tool", this.canvas);
-      n.style.cssText = `left:772px;top:${TOOL_Y[t] - 29}px;width:204px;height:58px`;
+      n.style.cssText = `left:772px;top:${y - h / 2}px;width:204px;height:${h}px`;
       el("span", "ic", n).innerHTML = ICON.tool;
       el("code", "", n).textContent = t;
       el("span", "lamp", n);
       this.tools[t] = n;
     }
+  }
+
+  /** Make sure every tool a run can use has a box: a newer server has more tools than the first four. */
+  ensureTools(names: string[]) {
+    const extra = [...new Set(names)].filter((t) => t && !this.toolNames.includes(t));
+    if (extra.length) this.layTools([...this.toolNames, ...extra]);
+  }
+
+  /** A short label by the memory or the vault, for something a person just decided there. */
+  mark(at: "memory" | "vault", text: string, tone: "ok" | "bad" | "plain") {
+    this.flash(this.nodes[at], tone === "bad" ? "is-bad" : "is-ok", 800);
+    this.note(text, tone, at === "memory" ? [AT.memory[0] - 30, AT.memory[1] + 70] : [AT.vault[0], AT.vault[1] - 74], 2400);
   }
 
   private fit() {
@@ -425,7 +463,7 @@ export class Board {
   }
 
   /** Fill the wire tap: the references (or exposed secrets) in what was just sent to the agent. */
-  tap(chips: { text: string; tone: "rule" | "grok" | "raw" | "vault" }[], exposed: number | null) {
+  tap(chips: { text: string; tone: "rule" | "grok" | "raw" | "vault" | "owner" }[], exposed: number | null) {
     const box = this.tapEl.querySelector(".chips")!, verdict = this.tapEl.querySelector("i")!;
     const shown = chips.length > 4 ? chips.slice(0, 3) : chips;
     box.replaceChildren(...shown.map((c) => {
@@ -485,7 +523,7 @@ export class Board {
   }
 
   /** Nutcracker's rules (or the scout) pull secrets out of whatever is waiting at the layer. */
-  async catchSecrets(keys: string[], by: Catcher) {
+  async catchSecrets(keys: string[], by: Catcher | "owner") {
     if (!keys.length) return;
     const src = this.desk, via: P = [src[0] < 410 ? 352 : 468, 392];
     if (by === "grok") {
@@ -502,7 +540,7 @@ export class Board {
       await this.move(o, [src, via, this.slot(slot)], 340);
       o.classList.remove("raw");
       o.classList.add(by);
-      this.spark(this.slot(slot), by === "rule" ? "var(--blue)" : "var(--amber)", 5);
+      this.spark(this.slot(slot), SPARK[by], 5);
       await this.wait(70);
     }
     this.msg?.classList.add("clean");
@@ -521,7 +559,7 @@ export class Board {
     this.drop(h.el);
     this.sealed++;
     this.flash(this.nodes.vault, "is-ok", 800);
-    this.spark([AT.vault[0] - 66, AT.vault[1]], h.tone === "rule" ? "var(--blue)" : "var(--amber)", 7);
+    this.spark([AT.vault[0] - 66, AT.vault[1]], SPARK[h.tone], 7);
     await this.wait(200);
   }
 
@@ -582,7 +620,7 @@ export class Board {
   }
 
   /** The real value goes from the vault straight to the tool. It never passes the agent. */
-  async resolve(tool: string, by: Catcher | "vault" = "rule") {
+  async resolve(tool: string, by: Catcher | "vault" | "owner" = "rule") {
     this.flash(this.nodes.vault, "is-active", 600);
     const o = this.packet(`orn ${by} sleigh`, [518, 530]);
     await this.wait(140);

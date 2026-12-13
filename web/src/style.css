@@ -158,6 +158,7 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .pk.orn.rule { --c: #5dbbe6; }
 .pk.orn.grok { --c: #f0a81c; }
 .pk.orn.vault { --c: #4fd39b; }
+.pk.orn.owner { --c: #b48cff; }
 /* The real value on its way to a tool rides a small sleigh. */
 .pk.orn.sleigh::after { content: ""; position: absolute; left: -9px; top: 19px; width: 42px; height: 10px; border: 3px solid var(--snow); border-top: 0; border-left-color: transparent; border-radius: 0 0 10px 14px; filter: drop-shadow(0 2px 0 rgb(0 0 0 / 0.6)); }
 .pk.slip { width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 3px; background: var(--snow); display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--coal), 0 6px 12px -3px #000; }
@@ -200,6 +201,7 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .chip.rule { background: var(--frost); }
 .chip.grok { background: var(--gold); }
 .chip.vault { background: var(--mint); }
+.chip.owner { background: var(--plum); }
 .chip.wait { background: var(--coal-3); color: var(--sage); }
 .chip.raw { background: var(--berry); color: #fff; font-family: var(--mono); }
 
@@ -294,6 +296,8 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .by.rule { color: var(--frost); }
 .by.grok { color: var(--gold); }
 .by.vault { color: var(--mint); }
+.by.owner { color: var(--plum); }
+.secrets li[data-by="owner"] .ico { background: var(--plum); color: var(--coal); }
 .secrets li[data-by="vault"] .ico { background: var(--mint); color: var(--coal); }
 .node.stocked .ico { box-shadow: 0 0 0 2px var(--coal), 0 0 0 4px var(--mint); }
 .st { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; color: var(--sage); margin-top: 2px; }
@@ -301,6 +305,21 @@ button svg, .chip svg, .st svg, .by svg, .expo svg, .verdict svg, .ico svg, .rul
 .st.sealed { color: var(--mint); font-weight: 700; }
 .st.stop { color: #ff8a92; font-weight: 700; }
 .why, .pol { font-size: 0.88rem; color: var(--sage); margin-top: 3px; }
+/* Personal info is the owner's call, so it sits apart from what the rules and the scout sealed by themselves. */
+.personal { margin: 0 -24px; padding: 14px 24px 6px; border-top: 1.5px dashed var(--seam); display: grid; gap: 4px; }
+.personal h3 { font: 700 1.3rem/1 var(--display); letter-spacing: 0.03em; display: flex; align-items: center; gap: 8px; color: var(--plum); }
+.personal li { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1.5px dashed var(--seam); animation: rise 0.4s var(--ease); }
+.personal li:last-child { border-bottom: 0; }
+.personal .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.personal strong { font: 700 1.22rem/1.15 var(--display); letter-spacing: 0.02em; }
+.choices { display: flex; gap: 6px; }
+.choices button { font: 700 0.84rem/1 var(--body); padding: 8px 12px 7px; border-radius: 3px; background: var(--coal-3); color: var(--snow); }
+.choices button:hover:enabled { background: var(--plum); color: var(--coal); }
+.choices button:disabled { opacity: 0.5; }
+/* A server with six tools: the same column, tighter, and without the little icons so the long names fit. */
+.tools-many .node.tool { gap: 8px; padding: 0 12px 0 14px; }
+.tools-many .node.tool .ic { display: none; }
+.tools-many .node.tool code { font-size: 15.5px; }
 .learned { margin: 0 -24px; padding: 12px 24px 18px; border-top: 1.5px dashed var(--seam); display: grid; gap: 6px; }
 .learned h3 { font: 700 1.3rem/1 var(--display); letter-spacing: 0.03em; display: flex; align-items: center; gap: 8px; color: var(--frost); }
 .learned li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 0.86rem; color: var(--sage); }

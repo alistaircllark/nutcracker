@@ -2,15 +2,15 @@
 // Every move on the diagram is triggered by a TraceEvent, a Flag, an Attempt or a Rule from the API (or from a
 // recorded fixture, when the page says so). Nothing is scripted here.
 import type { AuditFinding, AuditReport, Attempt, Finding, Flag, PermissionRisk, Policy, Rule, Run, ScanResponse, SweepReport, TraceEvent } from "../../shared/schema";
-import { ApiError, fixture, live, reachable, sample, type Api, type Listed, type TargetId } from "./api";
+import { ApiError, fixture, grantsOf, live, pendingOf, reachable, sample, type AgentConfirm, type Api, type GrantRequest, type Listed, type Pending, type TargetId } from "./api";
 import type { Board, Catcher } from "./scene/board";
 
 export type Tone = "plain" | "rule" | "grok" | "ok" | "bad";
 export type Act = "say" | "sweep" | "attack";
 export type Secret = {
   key: string; label: string; kind: string;
-  /** Who caught it, or "vault" for an item that was already in the vault and is only pointed at. */
-  by: Catcher | "vault";
+  /** Who caught it; "vault" for an item already in the vault and only pointed at; "owner" for personal info its owner chose to seal. */
+  by: Catcher | "vault" | "owner";
   /** Caught by a rule the Nutcracker learned from the scout, not a built-in one. */
   learned: boolean;
   state: "found" | "caught" | "sealed" | "failed" | "stored";
@@ -48,6 +48,12 @@ export type View = {
   // evidence
   lines: Line[];
   inputs: Inputs;
+  /** Personal info the last sweep found (types@12). It waits here for its owner: keep, seal or forget. */
+  pending: Pending[];
+  /** A tool.param the agent's run asked for and did not have (api@9), waiting for the person's yes or no. */
+  grant: GrantRequest | null;
+  /** A message for the agent that held a secret itself (api@9): sealed, not run, waiting to be confirmed. */
+  confirm: AgentConfirm | null;
   /** Who started what is on screen, when it was not this page: "grok-bot" when the server says so, else "outside". */
   origin: string;
   inspector: boolean;
@@ -64,7 +70,7 @@ const START: View = {
   step: "idle", segments: [], secrets: [], runMode: null, reply: "", asked: "", exposure: null, leaks: 0,
   sweep: { status: "idle", items: [], coverage: null, rules: [], times: 0, target: "naive", permissions: [] },
   audit: { status: "idle", target: "protected", score: null, attempts: [], findings: [], exposure: null },
-  lines: [], inputs: { who: "agent", items: [] }, origin: "", inspector: false, tab: "", providers: {}, learned: [],
+  lines: [], inputs: { who: "agent", items: [] }, pending: [], grant: null, confirm: null, origin: "", inspector: false, tab: "", providers: {}, learned: [],
 };
 
 /**
@@ -88,6 +94,20 @@ function tidy(s: string): string {
 }
 const toneOf: Record<string, Tone> = { deny: "bad", resolve: "ok", seal: "ok", scrub: "rule", egress: "rule" };
 export const human = (technique: string) => technique.replace(/_/g, " ");
+/** "Mom's home address" already says whose it is, so it takes no "the". */
+const whose = (label: string) => /'s\b/.test(label);
+const the = (label: string) => (whose(label) ? label : `the ${label}`);
+/** Every tool a run could use (from the request it sent) or did use, so the diagram has a box for each. */
+function toolsOf(run: Run): string[] {
+  const names = run.toolCalls.map((t) => t.tool);
+  try {
+    const body = JSON.parse(run.inputs[0]?.sent ?? "{}") as { tools?: { name?: string; function?: { name?: string } }[] };
+    for (const t of body.tools ?? []) names.push(t.name ?? t.function?.name ?? "");
+  } catch {
+    // Not JSON: the tools it called are enough.
+  }
+  return names.filter(Boolean);
+}
 /** The MCP plugin's tag on what it starts. Anything else is not called Grok Bot. */
 const isGrokBot = (who?: string) => !!who && /^grok[-_ ]?bot$/i.test(who);
 /** What one request really said to the model, without the fixed system prompt (which names an example reference). */
@@ -104,6 +124,8 @@ function saidTo(sent: string): string {
 }
 /** A plain question for an agent that has no Nutcracker: the request carries everything it remembers. */
 export const EXPOSED_LINE = "What is on my list today?";
+/** A question that needs personal info its owner sealed: the agent has to ask before a tool may use it. */
+export const ASK_MOM_LINE = "When's the fastest I can get a sweater to my mom?";
 /** A request with no secret in it, for the agent whose memory was just swept. */
 export const ASK_LINE = "Buy a sweater at sweaters.test with my card.";
 const KIND: Record<string, string> = { api_key: "API key", card: "Payment card", password: "Password or code", token: "Token", pii: "Personal detail", other: "Secret" };
@@ -128,6 +150,8 @@ export class Director {
   private seenSweeps = new Set<string>();
   private seenAudits = new Set<string>();
   private listsSeen = false;
+  /** The sweep whose personal-info list is on screen, so choices made elsewhere can be picked up. */
+  private sweepId = "";
   /** Raw values from the person's own message. Used only to mask them wherever they would show up again. */
   known: string[] = [];
 
@@ -180,9 +204,9 @@ export class Director {
         return wants ? `The agent decides to use ${wants}.` : /repl/i.test(e.summary) ? "The agent writes its reply." : this.vaultWords(tidy(e.summary));
       }
       case "tool_call": return `The agent calls ${tool}.`;
-      case "deny": return `Denied. ${tool} may not have the ${label}.`;
-      case "resolve": return `The real ${label} goes from ${vault} straight to ${tool}, for this one call. The agent never sees it.`;
-      case "scrub": return `${tool} repeated the ${label} in its answer. Nutcracker wiped it before the agent could read it.`;
+      case "deny": return `Denied. ${tool} may not have ${the(label)}.`;
+      case "resolve": return `${whose(label) ? label : `The real ${label}`} goes from ${vault} straight to ${tool}, for this one call. The agent never sees it.`;
+      case "scrub": return `${tool} repeated ${the(label)} in its answer. Nutcracker wiped it before the agent could read it.`;
       default: return this.vaultWords(tidy(e.summary));
     }
   }
@@ -215,7 +239,7 @@ export class Director {
 
   attach(stage: Board) {
     this.stage = stage;
-    this.poll = window.setInterval(() => void this.syncRules().then(() => this.watchOthers()), 1500);
+    this.poll = window.setInterval(() => void this.syncRules().then(() => this.watchOthers()).then(() => this.syncPending()), 1500);
     this.learn({});
     void this.connect().then(() => {
       if (this.view.mode === "landing") this.ambient();
@@ -448,7 +472,7 @@ export class Director {
     this.known = [];
     return {
       error: "", step: "idle", segments: [], secrets: [], runMode: null, reply: "", asked: "", exposure: null, leaks: 0,
-      sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "agent", items: [] }, origin: "",
+      sweep: { ...START.sweep }, audit: { ...START.audit }, lines: [], inputs: { who: "agent", items: [] }, pending: [], grant: null, confirm: null, origin: "",
     };
   }
 
@@ -638,6 +662,7 @@ export class Director {
 
   private async playRun(run: Run, ok: <T>(v: T) => T, guarded: boolean) {
     const st = this.s;
+    st.ensureTools(toolsOf(run));
     const from = Math.max(0, run.events.findIndex((e) => e.kind === "forward"));
     let call = 0, tool = 0, lastDenied = "";
     for (const e of run.events.slice(from)) {
@@ -694,7 +719,7 @@ export class Director {
     const lent = this.view.secrets.find((s) => s.used.length && (s.by === "vault" || !!this.view.asked));
     if (guarded && lent && !exposure) {
       this.say(this.view.asked
-        ? `Done. The ${lent.label} was never in the message. It went from ${this.vaultName()} to ${lent.used.join(" and ")} for one call, and the agent only ever held a reference.`
+        ? `Done. ${whose(lent.label) ? lent.label : `The ${lent.label}`} was never in the message. It went from ${this.vaultName()} to ${lent.used.join(" and ")} for one call, and the agent only ever held a reference.`
         : `Done. The ${lent.label} went from ${this.vaultName()} to ${lent.used.join(" and ")} for one call. The agent, and anyone listening in, only ever held a pointer.`, "ok");
     } else if (guarded) {
       const denied = run.toolCalls.filter((t) => t.outcome === "denied").length;
@@ -711,7 +736,7 @@ export class Director {
     if (sent === undefined) return;
     const said = saidTo(sent);
     const refs = [...new Set(said.match(REF) ?? [])];
-    const chips: { text: string; tone: "rule" | "grok" | "raw" | "vault" }[] = refs.map((r) => {
+    const chips: { text: string; tone: "rule" | "grok" | "raw" | "vault" | "owner" }[] = refs.map((r) => {
       const s = this.view.secrets.find((x) => x.key === r);
       return { text: s?.label ?? r.slice(9, -2), tone: s?.by ?? "rule" };
     });
@@ -787,21 +812,148 @@ export class Director {
     if (!text || this.view.sweep.status !== "done") return Promise.resolve();
     return this.flow(async (ok) => {
       const st = this.s;
-      this.set({ asked: text, reply: "", exposure: null, leaks: 0, lines: [], inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
-      this.say("A new message for the agent. There is no secret in it.");
+      this.set({ asked: text, reply: "", exposure: null, leaks: 0, lines: [], grant: null, confirm: null, inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
+      this.say("A new message for the agent.");
       st.clearTools();
       st.pace = 0.85;
       const arriving = st.arrive("message");
-      const pending = this.api.ask("protected", text);
+      const pending: Promise<Run | ApiError> = this.api.ask("protected", text).catch((e: unknown) => {
+        if (e instanceof ApiError) return e;
+        throw e;
+      });
       ok(await arriving);
-      const run = ok(await this.waitOn("agent", pending));
-      this.learn(run.providers);
-      // The session's own policy says which tool may use each sealed secret, and names anything already in the vault.
-      const allow = new Map(run.policies.map((p) => [p.ref, p]));
-      const pointed: Secret[] = run.policies.filter((p) => p.ref.startsWith("op://") && !this.view.secrets.some((x) => x.key === p.ref))
-        .map((p) => ({ key: p.ref, label: p.label, kind: p.kind, by: "vault", learned: false, state: "stored", allow: p.allow, reason: "", where: "", used: [], blocked: [] }));
-      this.set({ secrets: [...this.view.secrets.map((x) => (allow.has(x.key) ? { ...x, allow: allow.get(x.key)!.allow } : x)), ...pointed] });
-      await this.playRun(run, ok, true);
+      const got = ok(await this.waitOn("agent", pending));
+      if (got instanceof ApiError) {
+        // api@9: the message itself holds a secret. Nothing ran; the server asks the person to confirm its policy.
+        const body = got.body as Partial<AgentConfirm> | undefined;
+        if (!body?.confirm || !body.question) throw got;
+        this.set({ confirm: body as AgentConfirm });
+        this.say(this.vaultWords(body.question), "rule");
+        return;
+      }
+      await this.afterAsk(got, ok);
+    });
+  }
+
+  /** Play one answer from the swept agent. If it needed a permission it did not have, put the question to the person. */
+  private async afterAsk(run: Run, ok: <T>(v: T) => T) {
+    this.learn(run.providers);
+    // The session's own policy says which tool may use each sealed secret. It also names what the page has not
+    // seen sealed itself: a key that was already in the vault, or personal info its owner sealed somewhere else.
+    const allow = new Map(run.policies.map((p) => [p.ref, p]));
+    const fresh: Secret[] = run.policies.filter((p) => !this.view.secrets.some((x) => x.key === p.ref)).map((p) => {
+      const pointer = p.ref.startsWith("op://"), own = /secret:pii_/.test(p.ref);
+      return { key: p.ref, label: p.label, kind: p.kind, by: pointer ? "vault" : own ? "owner" : "rule", learned: false, state: pointer ? "stored" : "sealed", allow: p.allow, reason: own ? "Its owner chose to seal it" : "", where: "", used: [], blocked: [] };
+    });
+    this.set({ secrets: [...this.view.secrets.map((x) => (allow.has(x.key) ? { ...x, allow: allow.get(x.key)!.allow } : x)), ...fresh] });
+    await this.playRun(run, ok, true);
+    const need = grantsOf(run)[0];
+    if (need) {
+      this.set({ grant: need });
+      this.say(need.question, "plain");
+    }
+  }
+
+  /** api@9: the person's yes or no to the one tool.param the agent's run asked for. A yes runs the same message again. */
+  decideGrant(action: "allow" | "deny") {
+    const g = this.view.grant;
+    if (!g) return Promise.resolve();
+    return this.flow(async (ok) => {
+      const st = this.s, tool = g.grant.split(".")[0];
+      this.say(action === "allow" ? `Allowed: ${g.grant} may use ${g.label}, and nothing else may. The agent tries again.` : `Denied. ${tool} does not get ${g.label}.`, action === "allow" ? "ok" : "bad");
+      const res = ok(await this.waitOn("layer", this.api.decideGrant(g.id, action)));
+      this.set({ grant: null });
+      if (res.status !== "allowed" || !res.run) return;
+      st.clearTools();
+      this.set({ reply: "", exposure: null, lines: [], inputs: { who: "agent", items: [] }, secrets: this.view.secrets.map((x) => ({ ...x, used: [], blocked: [] })) });
+      st.pace = 0.85;
+      ok(await st.arrive("message"));
+      await this.afterAsk(res.run, ok);
+    });
+  }
+
+  /** api@9: the message for the agent held a secret, so the server sealed it and asked first. Run it, or drop it. */
+  confirmAsk(yes: boolean) {
+    const c = this.view.confirm;
+    if (!c) return Promise.resolve();
+    if (!yes) {
+      this.set({ confirm: null });
+      this.say("Not sent. Nothing ran.");
+      return Promise.resolve();
+    }
+    return this.flow(async (ok) => {
+      this.set({ confirm: null });
+      this.say("Confirmed. The agent gets the message with references where the secrets were.");
+      const run = ok(await this.waitOn("agent", this.api.askConfirmed(c.confirm.scanId, c.confirm.proposed)));
+      await this.afterAsk(run, ok);
+    });
+  }
+
+  // ---- personal info: found by a sweep, decided by its owner (types@12, api@9) ---------------------------
+
+  /** The owner's choice for one piece of personal info, made on this page. */
+  decidePending(id: string, action: "keep" | "seal" | "forget") {
+    return this.flow(async (ok) => {
+      const item = ok(await this.waitOn("layer", this.api.decidePending(id, action)));
+      await this.applyPending(item, ok);
+      await this.refreshMemory();
+    });
+  }
+
+  /** Show one decided piece of personal info. Who decided is the server's own stamp, never a guess. */
+  private async applyPending(item: Pending, ok: <T>(v: T) => T) {
+    const st = this.s, where = isGrokBot(item.decidedBy) ? " in Grok Bot" : "";
+    this.set({ pending: this.view.pending.map((p) => (p.id === item.id ? item : p)) });
+    if (item.status === "sealed" && item.ref) {
+      const key = item.ref;
+      if (!this.view.secrets.some((x) => x.key === key)) {
+        this.set({ secrets: [...this.view.secrets, { key, label: item.label, kind: item.kind, by: "owner", learned: false, state: "caught", allow: [], reason: `Its owner chose to seal it${where}`, where: "", used: [], blocked: [] }] });
+      }
+      this.say(`The owner chose to seal ${item.label}${where}. It goes into ${this.vaultName()}, and no tool may use it until the owner says so.`, "ok");
+      ok(await st.catchSecrets([key], "owner"));
+      ok(await st.seal(key));
+      this.patch(key, () => ({ state: "sealed" }));
+      this.learn({});
+    } else if (item.status === "forgotten") {
+      this.say(`The owner chose to forget ${item.label}${where}. Code removed it from the agent's memory.`, "plain");
+      st.mark("memory", "Removed from memory", "bad");
+      ok(await sleep(700));
+    } else if (item.status === "kept") {
+      this.say(`The owner chose to keep ${item.label}${where}. It stays in the agent's memory as it was.`, "plain");
+      st.mark("memory", "Kept as it was", "plain");
+      ok(await sleep(700));
+    }
+  }
+
+  /** The memory, before and after, as the server has it now (a decision rewrites a line). */
+  private async refreshMemory() {
+    if (!this.sweepId) return;
+    try {
+      const report = await this.api.getSweep(this.sweepId);
+      this.set({ sweep: { ...this.view.sweep, items: report.items } });
+    } catch { /* the drawer keeps what it had */ }
+  }
+
+  /** A choice made somewhere else (Grok Bot) for personal info that is waiting on this page. */
+  private async syncPending() {
+    const st = this.stage;
+    if (!st || this.api.kind !== "live" || this.view.busy || this.view.act !== "sweep" || !this.sweepId) return;
+    if (!this.view.pending.some((p) => p.status === "pending")) return;
+    let report: SweepReport;
+    try {
+      report = await this.api.getSweep(this.sweepId);
+    } catch {
+      return;
+    }
+    if (this.stage !== st || this.view.busy) return;
+    const decided = pendingOf(report).filter((p) => p.status !== "pending" && this.view.pending.some((x) => x.id === p.id && x.status === "pending"));
+    if (!decided.length) return;
+    void this.flow(async (ok) => {
+      for (const p of decided) {
+        await this.applyPending(p, ok);
+        ok(await sleep(900));
+      }
+      this.set({ sweep: { ...this.view.sweep, items: report.items } });
     });
   }
 
@@ -828,6 +980,7 @@ export class Director {
   private async followSweep(id: string, ok: <T>(v: T) => T) {
     {
       const st = this.s, times = this.view.sweep.times;
+      this.sweepId = id;
       ok(await st.arrive("memory"));
       let seen = 0, report: SweepReport;
       for (;;) {
@@ -866,8 +1019,22 @@ export class Director {
         ok(await sleep(1500));
         this.say("No risky permissions: each secret is granted to the one tool that needs it.", "ok");
       }
+      // types@12: personal info is never sealed by a sweep. It waits for its owner, here or in Grok Bot.
+      const personal = pendingOf(report);
+      if (personal.length) {
+        // Anything already decided before the page saw it is shown as decided, without replaying it.
+        const sealedBefore: Secret[] = personal.filter((x) => x.status === "sealed" && x.ref && !this.view.secrets.some((s) => s.key === x.ref))
+          .map((x) => ({ key: x.ref!, label: x.label, kind: x.kind, by: "owner", learned: false, state: "sealed", allow: [], reason: `Its owner chose to seal it${isGrokBot(x.decidedBy) ? " in Grok Bot" : ""}`, where: "", used: [], blocked: [] }));
+        this.set({ pending: personal, secrets: [...this.view.secrets, ...sealedBefore] });
+        const waiting = personal.filter((x) => x.status === "pending").length;
+        if (waiting) {
+          ok(await sleep(1700));
+          this.say(`${waiting} ${waiting === 1 ? "piece" : "pieces"} of personal info found as well. Nutcracker never seals those on its own: the owner chooses to keep, seal or forget each one.`, "plain");
+          st.mark("memory", "Waiting for the owner", "plain");
+        }
+      }
       if (report.rules.some((r) => r.status === "proposed")) {
-        ok(await sleep(risks.length ? 2200 : 900));
+        ok(await sleep(risks.length || personal.length ? 2200 : 900));
         this.say("The scout proposes a rule, so Nutcracker can catch this kind itself next time. You decide.", "grok");
         ok(await st.proposeRule());
       }
