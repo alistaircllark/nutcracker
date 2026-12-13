@@ -1,7 +1,8 @@
 import type { AuditReport, Run, SecretKind, SweepReport } from "shared/schema"
 
-type Detection = { found: number; recall: number }
-type RecallCount = { found: number; n: number; recall: number }
+export type SecretMetadata = { itemId: string; kind: SecretKind; label: string }
+type Detection = { found: number; recall: number; missedIds?: SecretMetadata[] }
+type RecallCount = Detection & { n: number }
 
 export type LearningResults = {
   trainSet: string
@@ -32,7 +33,11 @@ export type EvalResults = {
     n_secrets: number
     rulesOnly: Detection
     rulesPlusSweeper: Detection
-    falsePositives: { n_clean: number; fp: number; rate: number }
+    falsePositives: {
+      n_clean: number; fp: number; rate: number
+      /** One entry per flag. Multiple flags on one item count once toward fp. */
+      ids?: (SecretMetadata & { by: "rule" | "sweeper" })[]
+    }
     leftAfter: number
   }
   learning?: LearningResults
