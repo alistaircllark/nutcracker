@@ -34,9 +34,9 @@ All data is synthetic, with fresh canaries every run.
 
 Ordered. Each item is done when it runs (a test or a real run), and its numbers come from a run file.
 
-**v1.0 finish line** (sections 1, 2, 4's video, and 5): the full demo (beats 1–6 plus the personal-info beat) runs live
-end to end twice in a row, every README number comes from a fresh eval run, the video is cut, and the README reads
-well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
+**v1.0 finish line** (sections 1, 2 and 5): every README number comes from a fresh eval run, alistair tests the
+finished product live (beats 1–6 plus the personal-info beat), and the README reads well to a stranger. No video:
+the hackathon is over. Section 3 and the Christmas skin come after v1.0, if ever.
 
 ### 1. Land what was in flight
 
@@ -74,13 +74,13 @@ well to a stranger. Section 3 and the Christmas skin come after v1.0, if ever.
 
 ### 4. Finish the presentation
 
-- [ ] **The video:** captions (the TODO in `video/README.md`), then a final cut with `video/cut.sh`.
+- [ ] ~~**The video**~~: dropped, the hackathon is over (`video/` stays as it is).
 - [ ] **The Christmas skin** as a demo scenario on top of the core.
 
 ### 5. Ship v1.0
 
-- [ ] **Two live rehearsals** (`op run --environment <id> -- npm run dev:live`, MCP, site, extension): every beat,
-      outbound payloads checked for canaries.
+- [ ] **Live test of the finished product** by alistair (`op run --environment <id> -- npm run dev:live`, MCP,
+      site, extension): every beat, outbound payloads checked for canaries.
 - [ ] **README for a stranger:** what it is, measured results, how to run with and without keys. Tag `v1.0`; set the
       GitHub description.
 
