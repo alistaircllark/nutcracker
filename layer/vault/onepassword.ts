@@ -150,6 +150,15 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
     runs.add(runId);
   };
 
+  // One 1Password write at a time: the scan seals concurrently (d055511), and parallel item creates in one vault
+  // failed live (scan.seal_failed after the first seal). Reads stay parallel.
+  let writeChain: Promise<unknown> = Promise.resolve();
+  const oneWriteAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = writeChain.then(fn, fn);
+    writeChain = run.catch(() => undefined);
+    return run;
+  };
+
   async function seal(value: string, meta: SealMeta): Promise<{ itemId: string }> {
     seenRuns.add(meta.runId);
     const mac = createHmac("sha256", hmacKey).update(value).digest("base64");
@@ -166,14 +175,16 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
     const p = (async () => {
       try {
         const [c, vid] = [await client(), await vaultId()];
-        writes.spend("seal");
-        const item = await t(c.items.create({
-          category: SECURE_NOTE,
-          vaultId: vid,
-          title: itemTitle(value, meta), // what it is (label and kind) plus a random id; never the value
-          notes: value,
-          tags: [TAG, runTag(meta.runId)],
-        }), "create");
+        const item = await oneWriteAtATime(() => {
+          writes.spend("seal");
+          return t(c.items.create({
+            category: SECURE_NOTE,
+            vaultId: vid,
+            title: itemTitle(value, meta), // what it is (label and kind) plus a random id; never the value
+            notes: value,
+            tags: [TAG, runTag(meta.runId)],
+          }), "create");
+        });
         if (!item?.id) throw new SafeError("create returned no item id");
         known.add(item.id);
         macOf.set(item.id, mac);
