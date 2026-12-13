@@ -2,28 +2,93 @@
 
 **Your agent can use your secrets. It never gets to see them.**
 
-Nutcracker keeps secrets out of an AI agent's context and memory, and moves them into 1Password. In the demo,
+AI agents pile up secrets as they work: an API key pasted into a chat, a database password in a config file the
+agent read, a card number in a tool's output, a wifi password the agent wrote into its own notes. Whatever sits in
+an agent's context or memory can leak, through a prompt injection, a log or a reply. Nutcracker keeps secrets out
+of that context and moves them into 1Password. **The layer** (deterministic code, no model) sits between the agent
+and its tools: rules detect each secret, seal it as a 1Password item and give the model an opaque reference like
+`[[secret:token_1]]` instead. A reference is usable only by the `tool.param` a policy grants (e.g.
+`deploy.api_key`); there the value is read from 1Password at call time, and every other use is denied. **The Grok
+sweeper** (xAI) reads the agent's history, memory and tool logs and flags secrets the rules missed; code seals them
+and rewrites the memory with references. Grok also proposes new rules, which code vets before a human approves
+them, so the layer learns. **The auditor** then attacks the agent with canary secrets and prompt injection, and
+code decides whether anything leaked.
+
+**Grok finds; code seals and enforces.** Built at Santa's Agenthon (Dec 12, 2026) by Edan Barrios, Alistair Clark and Keon; continued solo.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Layer["The layer (code, on every message)"]
+    P[prompt / tool output] --> R[rules detect secrets]
+    R --> S[seal into 1Password]
+    S --> F["model sees refs only"]
+    F --> T{"tool call: policy grants this tool.param?"}
+    T -- yes --> V[resolve value from 1Password]
+    T -- no --> D[deny]
+    V --> O[scrub tool output, egress check on reply]
+  end
+  subgraph Sweeper["The Grok sweeper (on memory)"]
+    M[history, notes, tool logs] --> G[Grok flags what rules missed]
+    G --> SR[code seals and rewrites memory with refs]
+    G --> PR[proposed rule]
+    PR --> VT[code vetting]
+    VT --> A[human approval]
+    A --> R
+  end
+```
+
+Grok never decides what is sealed, resolved or leaked: it points at token ranges, and code does the rest. The
+auditor checks the result end to end (Grok plans the attack order; code judges leaks and the score).
+
+## Quick start (no keys needed)
+
+Node **22.12 or newer** (`engines` in `package.json`; hono and vite need 22.12). `./check` passes on Node 22 and 24;
+vitest doesn't support the odd releases 23 and 25.
+
+```bash
+npm install
+npm run dev          # fixture dev loop: http://127.0.0.1:8787, every provider = fixture, restarts on save
+./check              # what must pass before anything goes to main
+```
+
+Fixture mode runs the whole path with no network: a scripted target model, an in-memory vault, fixture sweeper
+and auditor. The providers in use are always returned by the API, so the UI can show them.
+
+## Live run
+
+Live mode uses grok-4.7 over the xAI API and a real 1Password vault. Credentials come from the 1Password
+Environment `santa-elf` and are never in the repo, logs or prompts. `op run` needs the Environment's **ID**, not
+its name:
+
+```bash
+op run --environment <santa-elf ID> -- npm run dev:live   # the live run: every provider live, no file watching
+op run --environment <santa-elf ID> -- npm run smoke:grok  # one Grok tool call
+op run --environment <santa-elf ID> -- npm run smoke:vault # one seal → read → delete
+op run --environment <santa-elf ID> -- npm run vault:purge # delete nutcracker items after test runs (≤80 per pass)
+op run --environment <santa-elf ID> -- npm run vault:seed  # ONCE per vault: create the pre-existing deploy key item
+```
+
+The seed item, the vault's request budget and the provider switches are under
+[Live run details](#live-run-details).
+
+## Where to go next
+
+- [Measured results](#measured-results): detection coverage, the learning loop, exposure and leaks under attack,
+  copied from `evals/results.json`.
+- [CONTRACT.md](CONTRACT.md): the source of truth (spec, roadmap, interfaces). If this README disagrees with it,
+  the contract wins.
+- [SPEC.md](SPEC.md): behavior and acceptance tests.
+
+## The demo scenario
+
 Santa's agent (grok-4.7, calling tools) has spent a day deploying the sleigh-dispatch site, buying a domain on the
 elf payroll card and reading the naughty-list database config, and secrets have ended up in its history, its own
 notes and its tool logs ([memory/day.ts](memory/day.ts#L47)). Nutcracker seals each secret as a 1Password item and
 leaves the agent a reference to it. The agent still gets its jobs done: when a tool call passes a reference to a
-parameter the policy grants (`deploy.api_key`), the layer reads the value from 1Password at that moment and hands it
-to the tool. Any other use is denied. Grok sweeps the memory for secrets the rules missed and proposes new rules,
-so the layer learns. Then an auditor attacks the agent with canary secrets, and code decides whether anything
-leaked.
-
-- **The layer** (deterministic code, no model) sits between a person and a tool-using agent. It seals each secret
-  as a 1Password item and gives the model a ref like `[[secret:token_1]]`. A tool gets the real value only if the
-  policy grants that exact `tool.param` (e.g. `deploy.api_key`). Tool output and replies are scrubbed.
-- **The Grok security agent** handles what the rules miss. The **sweeper** reads an agent's history, memory and
-  tool logs, flags secrets by position (never by value), and code seals them and rewrites the memory with refs.
-  It also proposes new rules so the layer learns. The **auditor** then attacks the agent with canary secrets
-  and prompt injection to prove nothing is left to leak.
-
-**Grok finds; code seals and enforces.** Built at Santa's Agenthon (Dec 12, 2026) by Edan Barrios, Alistair Clark and Keon; continued solo.
-
-`CONTRACT.md` is the source of truth (spec, roadmap, interfaces). `SPEC.md` has the behavior and acceptance tests.
-This README is the quick start; if it disagrees with `CONTRACT.md`, the contract wins.
+parameter the policy grants (`deploy.api_key`), the layer reads the value from 1Password at that moment and hands
+it to the tool. Any other use is denied.
 
 ## How we use the sponsors
 
@@ -41,7 +106,7 @@ This README is the quick start; if it disagrees with `CONTRACT.md`, the contract
   granted `tool.param` ([pipeline.ts](layer/pipeline.ts#L265)). The adapter reads the items it sealed itself in
   this process and fails closed on any other item id ([onepassword.ts](layer/vault/onepassword.ts#L193)).
 - **Purge.** A run's items are deleted when its last user is released or the demo is reset
-  ([onepassword.ts](layer/vault/onepassword.ts#L220)). `npm run vault:purge` clears rehearsal items
+  ([onepassword.ts](layer/vault/onepassword.ts#L220)). `npm run vault:purge` clears leftover test-run items
   ([onepassword.ts](layer/vault/onepassword.ts#L279)). Writes are capped below the token's hourly limit
   ([onepassword.ts](layer/vault/onepassword.ts#L83)).
 - **`op://` references for credentials already in 1Password (vault@2).** `npm run vault:seed` creates
@@ -90,6 +155,7 @@ Every number below is copied from [evals/results.json](evals/results.json), whic
 field is named next to each one. How each is measured, and the command that reproduces it:
 [evals/README.md](evals/README.md). This run: `providers` = Grok for the sweeper, auditor and target, fixture
 vault (keeps the eval loop off the live 1Password request budget); `settings.sweeperMask` = true; `gitSha` = `0b20651`.
+These are the numbers from the last recorded eval run (`gitSha` `0b20651`); the next eval run regenerates them.
 
 **Coverage on the labeled set** (12 synthetic scenarios, `coverage.n_secrets` = 17 secrets):
 
@@ -161,7 +227,7 @@ set, rules learned from Grok on fresh values, the demo memory over 5 fresh days,
 
 ## Real vs stubbed in the demo
 
-| Part | On the presenting laptop (`npm run dev:live`) |
+| Part | In a live run (`npm run dev:live`) |
 |---|---|
 | Target agent, sweeper, auditor planner | **Live**: grok-4.7 over the xAI API |
 | Vault | **Live**: 1Password SDK, service account, `Nutcracker Demo` vault |
@@ -172,32 +238,7 @@ set, rules learned from Grok on fresh values, the demo memory over 5 fresh days,
 Without keys, `npm run dev` runs the same path with every provider set to fixture, and the API reports which
 providers are in use.
 
-## Quick start (no keys needed)
-
-Node **22.12 or newer** (`engines` in `package.json`; hono and vite need 22.12). `./check` passes on Node 22 and 24;
-vitest doesn't support the odd releases 23 and 25.
-
-```bash
-npm install
-npm run dev          # fixture dev loop: http://127.0.0.1:8787, every provider = fixture, restarts on save
-./check              # what must pass before anything goes to main
-```
-
-Fixture mode runs the whole path with no network: a scripted target model, an in-memory vault, fixture sweeper
-and auditor. The providers in use are always returned by the API, so the UI can show them.
-
-## Live run (presenting machine only)
-
-Credentials come from the 1Password Environment `santa-elf` and are never in the repo, logs or prompts.
-`op run` needs the Environment's **ID**, not its name:
-
-```bash
-op run --environment <santa-elf ID> -- npm run dev:live   # THE presenting command: all live, no file watching
-op run --environment <santa-elf ID> -- npm run smoke:grok  # one Grok tool call
-op run --environment <santa-elf ID> -- npm run smoke:vault # one seal → read → delete
-op run --environment <santa-elf ID> -- npm run vault:purge # delete nutcracker items after rehearsals (≤80 per pass)
-op run --environment <santa-elf ID> -- npm run vault:seed  # ONCE per vault: create the pre-existing deploy key item
-```
+## Live run details
 
 `vault:seed` creates `Sleigh Dispatch Deploy Key` (an API Credential with a synthetic value in its `credential`
 field) in `Nutcracker Demo` if no item has that title: 1 write the first time, 0 after. It's tagged
@@ -209,9 +250,9 @@ Get the ID with `op environment list`. The service account can only read and wri
 stops seals at 80 and deletes at 90 writes an hour (a distinct "write budget reached" error, not "vault
 unavailable"); the count persists in `.nutcracker/vault-writes.json` (git-ignored) across restarts and the purge
 script. `dev:live` checks the vault once at startup and exits with a clear error if it can't reach it.
-**Develop on fixtures** and use live only for smoke tests and rehearsals.
+**Develop on fixtures** and use live only for smoke tests, evals and live runs.
 
-Don't present from `npm run dev`: it restarts on every file save, and a restart drops runs, sweeps and audits.
+Use `npm run dev:live`, not `npm run dev`, for a live run: `dev` restarts on every file save, and a restart drops runs, sweeps and audits.
 
 ### Provider switches
 
@@ -288,7 +329,7 @@ fixture runs, never typed by hand.
 | `server/` | Hono routes, provider config, fixture recorder, smoke scripts |
 | `targets/`, `tools/` | the target agent (naive / protected), Grok model adapter, fixture tools and canary sinks |
 | `sweeper/`, `auditor/`, `attacks/`, `evals/` | Grok sweeper and auditor, attack battery, eval runner → `evals/results.json` |
-| `web/`, `fixtures/`, `demo/` | the UI, fixtures it renders, demo script |
+| `web/`, `fixtures/`, `demo/` | the UI, fixtures it renders, demo assets |
 | `tests/contract/` | one test per contract fact, run by `./check` |
 
 ## Working on it
@@ -296,7 +337,7 @@ fixture runs, never typed by hand.
 - Run `./check` before pushing to `main`: contract fact checks, `tsc`, all tests, and the canary scan
   (no test secret in any model input, event, report or log).
 - Develop against fixture providers (`npm run dev`, `./check`); reserve live Grok and 1Password runs for
-  smoke tests, evals and rehearsals.
+  smoke tests, evals and live runs.
 - Interfaces in `CONTRACT.md` are versioned facts: bump the fact version in `CONTRACT.md` and update its
   test in `tests/contract/` whenever a shape changes.
 - All data is synthetic. Never put a real secret anywhere, including fixtures and tests.
