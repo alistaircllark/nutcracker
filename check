@@ -7,26 +7,9 @@ unset XAI_API_KEY OP_SERVICE_ACCOUNT_TOKEN NC_MAX_MODEL_CALLS 2>/dev/null || tru
 
 step() { printf '\n== %s\n' "$*"; }
 
-# Every interface's Check: line from CONTRACT.md. When they're all `npx vitest run <file>` (they are today),
-# they run together in ONE vitest invocation (one startup instead of eleven); any other shape falls back to
-# `agentchat facts --check`, which runs each line as written.
-step "contract facts (each CONTRACT.md Check: line)"
-if command -v agentchat >/dev/null 2>&1; then
-  facts="$(agentchat facts)"
-  cmds="$(printf '%s\n' "$facts" | sed -n 's/^.*  check: //p')"
-  if [ -z "$cmds" ]; then echo "no Check: lines found in CONTRACT.md"; exit 1; fi
-  if printf '%s\n' "$cmds" | grep -qvE '^npx vitest run [^ ]+$'; then
-    agentchat facts --check
-  else
-    files="$(printf '%s\n' "$cmds" | awk '{print $4}' | sort -u)"
-    for f in $files; do [ -f "$f" ] || { echo "Check file missing: $f"; exit 1; }; done
-    # shellcheck disable=SC2086
-    npx vitest run $files
-  fi
-else
-  echo "agentchat not on PATH: running every tests/contract file instead"
-  npx vitest run tests/contract
-fi
+# Every interface's Check: test (CONTRACT.md "Interfaces") lives in tests/contract/.
+step "contract tests (tests/contract)"
+npx vitest run tests/contract
 
 step "typecheck (tsc --noEmit)"
 npx tsc --noEmit
