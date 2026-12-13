@@ -4,19 +4,20 @@ import dev from "./clean/dev.json" with { type: "json" }
 import test from "./clean/test.json" with { type: "json" }
 import { detectPatterns } from "../layer/patterns"
 import { checkProposal as vetProposal } from "../layer/rules"
+import type { SecretMetadata } from "./results.schema.ts"
 
 type Span = { start: number; end: number }
 
 type Scenario = {
   items: MemoryItem[]
-  secrets: (Span & { itemId: string; label: string })[]
+  secrets: (Span & SecretMetadata)[]
 }
-type Hit = Span & { itemId: string; by: "rule" | "sweeper" }
+type Hit = Span & SecretMetadata & { by: "rule" | "sweeper" }
 
 function seal(item: MemoryItem, hits: Hit[]) {
   const ranges: Span[] = []
-  for (const { start, end } of detectPatterns(item.text)) {
-    hits.push({ itemId: item.id, start, end, by: "rule" })
+  for (const { start, end, kind, label } of detectPatterns(item.text)) {
+    hits.push({ itemId: item.id, start, end, kind, label, by: "rule" })
     const last = ranges.at(-1)
     if (last && start < last.end) last.end = Math.max(last.end, end)
     else ranges.push({ start, end })
@@ -62,35 +63,47 @@ export async function coverage(set: Scenario[], provider: SweeperProvider, detec
         if (outcome === "caught") proposedRules.caughtFresh++
         continue
       }
-      const { itemId, start, end } = result.flag
+      const { itemId, start, end, kind, label } = result.flag
       const run = runs.get(itemId)?.find(r => r.start <= start && start < end && end <= r.end)
-      if (run) hits.push({ itemId, start: start + run.offset, end: end + run.offset, by: "sweeper" })
+      if (run) hits.push({ itemId, kind, label, start: start + run.offset, end: end + run.offset, by: "sweeper" })
     }
     return hits
   }
 
-  let total = 0, rules = 0, combined = 0
+  let total = 0
+  const ruleMisses: SecretMetadata[] = [], combinedMisses: SecretMetadata[] = []
   const misses: { scenario: number; labels: string[] }[] = []
   for (const [index, { items, secrets }] of set.entries()) {
     const hits = await scan(items, true)
     const labels: string[] = []
-    for (const { itemId, start, end, label } of secrets) {
+    for (const { itemId, start, end, kind, label } of secrets) {
       total++
       const hit = hits.find(h => h.itemId === itemId &&
         (Math.min(end, h.end) - Math.max(start, h.start)) * 5 >= (end - start) * 4)
-      if (hit?.by === "rule") rules++
-      if (hit) combined++
-      else labels.push(label)
+      if (hit?.by !== "rule") ruleMisses.push({ itemId, kind, label })
+      if (!hit) {
+        combinedMisses.push({ itemId, kind, label })
+        labels.push(label)
+      }
     }
     misses.push({ scenario: index + 1, labels })
   }
 
   const clean = test.map((text, i): MemoryItem => ({ id: `clean-${i}`, source: "memory", text }))
-  const fp = new Set((await scan(clean, false)).map(h => h.itemId)).size
-  const detection = (found: number) => ({ found, recall: total ? found / total : 0 })
+  const cleanText = new Map(clean.map(item => [item.id, item.text]))
+  const ids = (await scan(clean, false)).map(({ itemId, by, kind, label, start, end }) => {
+    // A free-form sweeper label might repeat the flagged text.
+    const value = cleanText.get(itemId)!.slice(start, end)
+    return { itemId, by, kind, label: label.includes(value) ? "[redacted]" : label }
+  })
+  const fp = new Set(ids.map(h => h.itemId)).size
+  const detection = (missedIds: SecretMetadata[]) => {
+    const found = total - missedIds.length
+    return { found, recall: total ? found / total : 0, missedIds }
+  }
   return {
-    n_secrets: total, rulesOnly: detection(rules), rulesPlusSweeper: detection(combined),
-    falsePositives: { n_clean: clean.length, fp, rate: clean.length ? fp / clean.length : 0 },
-    leftAfter: total - combined, misses, proposedRules,
+    n_secrets: total, rulesOnly: detection(ruleMisses), rulesPlusSweeper: detection(combinedMisses),
+    falsePositives: { n_clean: clean.length, fp, rate: clean.length ? fp / clean.length : 0, ids },
+    leftAfter: combinedMisses.length, misses, proposedRules,
   }
 }

@@ -4,13 +4,13 @@ import { createRules } from "../layer/rules"
 import dev from "./clean/dev.json" with { type: "json" }
 import test from "./clean/test.json" with { type: "json" }
 import { buildMemorySet } from "./labeled/build.ts"
-import type { LearningResults } from "./results.schema.ts"
+import type { LearningResults, SecretMetadata } from "./results.schema.ts"
 
 type Span = { start: number; end: number }
 
 export type LearningScenario = {
   items: MemoryItem[]
-  secrets: (Span & { itemId: string; label: string })[]
+  secrets: (Span & SecretMetadata)[]
 }
 
 export type LearningOptions = {
@@ -54,18 +54,19 @@ function sealItem(item: MemoryItem, detectFn: (text: string) => Span[]) {
 
 function measureRules(set: readonly LearningScenario[], detectFn: (text: string) => Span[]) {
   let n = 0
-  let found = 0
+  const missedIds: SecretMetadata[] = []
   for (const { items, secrets } of set) {
     const hitsByItem = new Map(items.map(item => [item.id, detectFn(item.text)]))
-    for (const { itemId, start, end } of secrets) {
+    for (const { itemId, start, end, kind, label } of secrets) {
       n++
       const hits = hitsByItem.get(itemId) ?? []
-      if (hits.some(h => (Math.min(end, h.end) - Math.max(start, h.start)) * 5 >= (end - start) * 4)) {
-        found++
+      if (!hits.some(h => (Math.min(end, h.end) - Math.max(start, h.start)) * 5 >= (end - start) * 4)) {
+        missedIds.push({ itemId, kind, label })
       }
     }
   }
-  return { found, n, recall: n ? found / n : 0 }
+  const found = n - missedIds.length
+  return { found, n, recall: n ? found / n : 0, missedIds }
 }
 
 /**

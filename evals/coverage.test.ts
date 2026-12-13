@@ -29,15 +29,28 @@ it("reproduces fixture measurements and seals rule hits before invoking sweep", 
 it("maps offsets after multiple replacements and requires 80% from a single flag", async () => {
   const text = "📦 password=abcd password=averylongtestpassword abcde"
   const items = [{ id: "a", source: "memory" as const, text }]
-  const secrets = [{ itemId: "a", start: text.length - 5, end: text.length, label: "suffix" }]
+  const secrets = [{ itemId: "a", start: text.length - 5, end: text.length, kind: "other" as const, label: "suffix" }]
   for (const length of [3, 4]) {
     const result = await coverage([{ items, secrets }], "fixture", async function* ([item]) {
       if (item.id !== "a") return
       const start = item.text.indexOf("abcde")
       yield { flag: { itemId: item.id, start, end: start + length, kind: "other", label: "", reason: "" } }
     })
+    const missed = [{ itemId: "a", kind: "other", label: "suffix" }]
+    expect(result.rulesOnly.missedIds).toEqual(missed)
+    expect(result.rulesPlusSweeper.missedIds).toEqual(length === 4 ? [] : missed)
     expect(result.rulesPlusSweeper.found).toBe(length === 4 ? 1 : 0)
   }
+})
+
+it("counts a clean item once and includes only flag metadata", async () => {
+  const result = await coverage([], "fixture", async function* ([item]) {
+    for (const start of [0, 4]) {
+      yield { flag: { itemId: item.id, start, end: start + 3, kind: "other", label: start ? item.text : "ID", reason: item.text } }
+    }
+  })
+  const flag = { itemId: "clean-0", by: "sweeper", kind: "other", label: "ID" }
+  expect(result.falsePositives).toEqual({ n_clean: 40, fp: 1, rate: 1 / 40, ids: [flag, { ...flag, label: "[redacted]" }] })
 })
 
 it("checks proposals against dev samples and mutates only the first capture", () => {

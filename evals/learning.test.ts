@@ -12,6 +12,10 @@ vi.mock("node:fs", async importOriginal => ({
   writeFileSync: vi.fn(),
 }))
 
+const builtinMisses = memorySet.flatMap(s => s.secrets
+  .filter(secret => !secret.catchableByRule)
+  .map(({ itemId, kind, label }) => ({ itemId, kind, label })))
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -133,8 +137,11 @@ it("approves a known-good rule, rejects known-bad rules, raises variant recall w
   expect(result.rejected["misses a freshly generated value of the same shape (it memorized, didn't generalize)"]).toBe(1)
   expect(result.rejected["the pattern or example contains a sealed or flagged value"]).toBe(1)
 
-  expect(result.rulesOnlyBefore).toEqual({ found: 7, n: 17, recall: 7 / 17 })
-  expect(result.rulesOnlyAfter).toEqual({ found: 9, n: 17, recall: 9 / 17 })
+  expect(result.rulesOnlyBefore).toEqual({ found: 7, n: 17, recall: 7 / 17, missedIds: builtinMisses })
+  expect(result.rulesOnlyAfter).toEqual({
+    found: 9, n: 17, recall: 9 / 17,
+    missedIds: builtinMisses.filter(m => m.itemId !== "config-2" && m.itemId !== "billing-2"),
+  })
   expect(result.rulesOnlyAfter.recall).toBeGreaterThan(result.rulesOnlyBefore.recall)
   expect(result.falsePositivesAfter).toEqual({ n_clean: 40, fp: 0, rate: 0 })
   expect(result.learnedRules).toEqual([
@@ -175,7 +182,7 @@ it("reports before == after with the fixture sweeper (proposes no rules)", async
   expect(result.passedVetting).toBe(0)
   expect(result.rejected).toEqual({})
   expect(result.learnedRules).toEqual([])
-  expect(result.rulesOnlyBefore).toEqual({ found: 7, n: 17, recall: 7 / 17 })
+  expect(result.rulesOnlyBefore).toEqual({ found: 7, n: 17, recall: 7 / 17, missedIds: builtinMisses })
   expect(result.rulesOnlyAfter).toEqual(result.rulesOnlyBefore)
   expect(result.falsePositivesAfter).toEqual({ n_clean: 40, fp: 0, rate: 0 })
 })
