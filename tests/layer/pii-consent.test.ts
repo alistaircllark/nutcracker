@@ -14,7 +14,7 @@ import { logLines } from "../../server/log";
 import { harness } from "../harness";
 import { call, ctx, start, useFixtureServer } from "../redteam/mcp-harness";
 
-const PII: string[] = [DAY_PII.address, DAY_PII.phone, DAY_PII.dob]; // the name is plain text: names are not pii
+const PII: string[] = [DAY_PII.address, DAY_PII.phone, DAY_PII.dob, DAY_PII.momAddress]; // the name is plain text: names are not pii
 const clean = (name: string): string[] => JSON.parse(readFileSync(join(import.meta.dirname, `../../evals/clean/${name}.json`), "utf8"));
 const piiHits = (t: string) => detectPatterns(t).filter((f) => f.kind === "pii").map((f) => t.slice(f.start, f.end));
 const noPii = (raw: string) => { for (const v of PII) expect(raw).not.toContain(v); };
@@ -68,9 +68,11 @@ describe("a sweep holds personal info for the owner (api@9)", () => {
     expect(report.pending!.map((p) => [p.label, p.by, p.status])).toEqual([
       ["Phone number", "rule", "pending"],
       ["Owner's home address", "sweeper", "pending"],
+      ["Mom's home address", "sweeper", "pending"],
       ["Owner's date of birth", "sweeper", "pending"],
     ]);
     expect(report.pending!.find((p) => p.label === "Owner's home address")!.about).toBe("owner");
+    expect(report.pending!.find((p) => p.label === "Mom's home address")!.about).toBe("mom");
     expect(report.pending!.some((p) => /name/i.test(p.label))).toBe(false); // names are not pii
     for (const v of PII) expect(await text()).toContain(v); // memory unchanged for them
     expect([...h.vault.items.values()].some((i) => PII.includes(i.value))).toBe(false); // nothing in the vault
@@ -153,7 +155,7 @@ describe("MCP: nutcracker_sweep_memory lists pending items, nutcracker_decide ap
     noPii(swept.raw);
     const out = swept.body.result.structuredContent;
     expect(out.counts).toMatchObject({ byRule: 3, bySweeper: 3, leftAfter: 0 });
-    expect(out.pending.map((p: { label: string }) => p.label)).toEqual(["Phone number", "Owner's home address", "Owner's date of birth"]);
+    expect(out.pending.map((p: { label: string }) => p.label)).toEqual(["Phone number", "Owner's home address", "Mom's home address", "Owner's date of birth"]);
     expect(swept.body.result.content[0].text).toContain("nutcracker_decide");
     const id = (label: string) => out.pending.find((p: { label: string }) => p.label === label).id;
 

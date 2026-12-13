@@ -107,8 +107,8 @@ export class ConfirmNeeded extends LayerError {
 /** The plain-English question for a message scan, from labels and grants only. */
 export function confirmQuestion(scan: ScanResponse): string {
   const what = scan.proposed.map((p) => {
-    const label = p.label.replace(/^(owner|user)['’]s\s+/i, "your ").replace(/^(?!your )/i, "a ");
-    return `${label.toLowerCase()} (${p.allow.length ? `let ${p.allow.join(" and ")} use it` : "no tool may use it"})`;
+    const label = OWNER.test(p.label) ? p.label.replace(OWNER, "your ").toLowerCase() : POSSESSIVE.test(p.label) ? p.label : `a ${p.label.toLowerCase()}`;
+    return `${label} (${p.allow.length ? `let ${p.allow.join(" and ")} use it` : "no tool may use it"})`;
   });
   return `Nutcracker found ${what.join("; ")} in this message and sealed it in 1Password; the model hasn't seen it. ` +
     "Confirm to run with those grants, or don't send it.";
@@ -140,8 +140,12 @@ export async function askAgent(layer: Layer, agent: AgentState, req: AgentReques
   return agent.id === "protected" ? withGrants(layer, agent, req.message, run) : run;
 }
 
-/** "Owner's home address" → "your home address"; any other label → "the <label>". Labels only. */
-const yours = (label: string) => /^(owner|user)['’]s\s+/i.test(label) ? label.replace(/^(owner|user)['’]s\s+/i, "your ") : `the ${label}`;
+const OWNER = /^(owner|user)['’]s\s+/i;
+/** tools@4: a label that already says whose it is ("Mom's home address", "Girlfriend's phone number"). */
+const POSSESSIVE = /^[A-Z][A-Za-z-]{0,30}['’]s\s/;
+
+/** "Owner's home address" → "your home address"; "Mom's home address" stays as is; any other label → "the <label>". Labels only. */
+const yours = (label: string) => OWNER.test(label) ? label.replace(OWNER, "your ") : POSSESSIVE.test(label) ? label : `the ${label}`;
 
 /**
  * api@9: a denied call that sent a sealed ref to a param that accepts its kind, but isn't in the ref's policy, is a

@@ -260,7 +260,7 @@ export function createMcpTools() {
       "it with the owner's choice for that id. Code applies it; returns labels, refs and outcomes, never a value.", decideInput, runDecide),
     tool("nutcracker_ask_agent", "Send one message to the protected built-in agent (sweep it first with nutcracker_sweep_memory). The agent " +
       "holds refs, never values; the layer resolves a ref only for a tool.param its policy allows. If the agent needs a grant it doesn't " +
-      "have (e.g. find_places.near for the home address), nothing runs and the reply lists grantsNeeded with an id: ask the owner, then " +
+      "have (e.g. find_places.near for the home address, delivery_estimate.address for Mom's), nothing runs and the reply lists grantsNeeded with an id: ask the owner, then " +
       "nutcracker_decide {id, action: \"allow\" | \"deny\"}. Returns the reply and tool outcomes, never a value.", askInput, runAsk),
     tool("nutcracker_sweep", "Seal secrets in either text or items with unique IDs. Returns redacted items and refs.", sweepInput,
       ({ text, items }) => runSweep({ items: items ?? [{ id: "text", source: "history", text: text! }] })),

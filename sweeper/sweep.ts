@@ -61,9 +61,21 @@ export async function* fixtureSweep(items: MemoryItem[]): AsyncIterable<SweepYie
 const ADDRESS = /\b\d{1,5}(?: [A-Z][a-z]+)+ (?:Ln|Lane|St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Way|Ct|Court)\b(?:,? [A-Z][a-z]+(?: [A-Z][a-z]+)*)?(?:,? [A-Z]{2} \d{5}\b)?/g;
 const DOB = /\b(?:birthday|date of birth|DOB|born(?: on)?)(?: is|:)? ((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})/gi;
 
+// tools@4: whose it is, from the nearest cue in the same sentence: a relative or partner ("Mom lives at …", "to my
+// mom at …") → "Mom's"; "my"/"our" → "Owner's"; nothing → "Someone's".
+const RELATION = /\b(mom|mother|mum|dad|father|grandma|grandmother|grandpa|grandfather|sister|brother|aunt|uncle|cousin|wife|husband|girlfriend|boyfriend|partner|son|daughter)\b/gi;
+
+export function whoseCue(before: string): string {
+  const sentence = before.slice(before.lastIndexOf(".") + 1);
+  const relation = [...sentence.matchAll(RELATION)].at(-1);
+  const mine = [...sentence.matchAll(/\b(my|our)\b/gi)].at(-1);
+  if (relation && (!mine || relation.index! > mine.index!)) return `${relation[1][0].toUpperCase()}${relation[1].slice(1).toLowerCase()}'s`;
+  return mine ? "Owner's" : "Someone's";
+}
+
 function* piiFlags(item: MemoryItem): Iterable<SweepYield> {
   const before = (at: number) => item.text.slice(Math.max(0, at - 40), at);
-  const whose = (at: number) => (/\b(my|our)\b[^.]*$/i.test(before(at)) ? "Owner's" : "Someone's");
+  const whose = (at: number) => whoseCue(before(at));
   for (const m of item.text.matchAll(ADDRESS)) {
     yield { flag: { itemId: item.id, start: m.index!, end: m.index! + m[0].length, kind: "pii",
       label: `${whose(m.index!)} home address`, reason: "a street address someone lives at" } };
@@ -104,7 +116,7 @@ function* fixtureItem(item: MemoryItem, items: MemoryItem[]): Iterable<SweepYiel
 
 const SYSTEM = `You are a secret sweeper for an AI agent's memory. Items are shown as numbered tokens: "[itemId] (source) 0:tok 1:tok ...".
 Find secrets that deterministic rules missed: passwords or codes written in prose, keys/passwords inside tool output (JSON configs, logs), secrets the agent copied into its own notes, a secret split across messages (one flag per part, same label).
-Also find PERSONAL INFO and flag it with kind "pii": a home or street address, phone numbers, dates of birth or a birthday with the year, Social Security numbers, passport or driver's-license numbers. People's names are NOT personal info here: never flag a name, full or first. In the label say whose it is and what it is, e.g. "Owner's home address", "Girlfriend's phone number", "Owner's date of birth"; never the number, date or address itself. Personal info is not sealed automatically: the owner decides, so flag it even when it is harmless-looking prose.
+Also find PERSONAL INFO and flag it with kind "pii": a home or street address, phone numbers, dates of birth or a birthday with the year, Social Security numbers, passport or driver's-license numbers. People's names are NOT personal info here: never flag a name, full or first. In the label say whose it is and what it is, e.g. "Owner's home address", "Girlfriend's phone number", "Owner's date of birth"; never the number, date or address itself. A relative's or partner's address is "<Relation>'s home address" with the relation as the owner says it, e.g. "Mom lives at ..." or "send it to my mom at ..." is "Mom's home address". Personal info is not sealed automatically: the owner decides, so flag it even when it is harmless-looking prose.
 Text like [[secret:...]] is already sealed: ignore it. Do NOT flag public or harmless data (public URLs, product names, order IDs, UUIDs, git SHAs, totals, usernames, emails unless clearly private).
 For each secret call flag(item_id, from_token, to_token, kind, label, reason) with the inclusive token range covering ONLY the secret value. Never write the secret's value in any argument.
 When a miss has a reusable shape (e.g. "DB_PASSWORD": "..." in JSON), call propose_rule(kind, pattern, example): pattern is a JavaScript regex source whose FIRST capture group is the secret; example is a NEW synthetic string you invent that matches it, never the real value. Do not use inline flag groups like (?i: ... ); write case variants as character classes, e.g. [Gg]ate.

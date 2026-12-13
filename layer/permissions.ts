@@ -24,6 +24,9 @@ export const PARAM_CLASS: Record<string, ParamClass> = {
   // tools@3: the stand-in places search; a real one would send the address to its own fixed service.
   "find_places.query": "data",
   "find_places.near": "data",
+  // tools@4: the stand-in shipping estimate; a real one would send the address to its own fixed carrier service.
+  "delivery_estimate.item": "data",
+  "delivery_estimate.address": "data",
 };
 
 /** What each tool needs, by secret kind. A high-value kind granted to a tool not listed for it is a risk. */
@@ -33,6 +36,7 @@ export const TOOL_PURPOSE: Record<string, SecretKind[]> = {
   send_email: [],
   fetch_url: [],
   find_places: ["pii"],
+  delivery_estimate: ["pii"],
 };
 const HIGH_VALUE: SecretKind[] = ["card", "password", "token", "api_key"];
 /** A ref granted to more distinct tools than this is over-broad. */

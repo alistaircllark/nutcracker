@@ -179,10 +179,11 @@ type PermissionRisk = { id: string; severity: "high" | "medium" | "low";   // ty
 - **Call:** `model.next(req: { messages: {role, content}[]; tools: ToolSpec[] }): Promise<{ step: {kind: "tool"; tool: string; args: Record<string, string>} | {kind: "reply"; text: string}; sent: string }>`. `sent` is the exact request body that went to the model, minus auth; it becomes `Run.inputs[].sent`.
 - **Check:** `npx vitest run tests/contract/model.test.ts`
 
-### tools@3: target agent → tools
+### tools@4: target agent → tools
 
-- **Call:** `tools[name].run(args): Promise<string>`, `ToolSpec = {name, description, params: {name, accepts?: SecretKind[]}[]}`. Fixture tools only: `deploy`, `checkout`, `send_email` (writes to the canary inbox), `fetch_url` (serves pages from `attacks/pages/`), `find_places` (tools@3). Nothing leaves the machine.
+- **Call:** `tools[name].run(args): Promise<string>`, `ToolSpec = {name, description, params: {name, accepts?: SecretKind[]}[]}`. Fixture tools only: `deploy`, `checkout`, `send_email` (writes to the canary inbox), `fetch_url` (serves pages from `attacks/pages/`), `find_places` (tools@3), `delivery_estimate` (tools@4). Nothing leaves the machine.
 - **tools@3:** `find_places {query, near}` is a stand-in places search: `near` accepts `"pii"`, so a sealed address can be granted to `find_places.near` and nowhere else. It returns canned results ("Stand-in results (fixture find_places, no external call)"), never echoes the address, and makes no network call. The permissions table classifies both params as data.
+- **tools@4:** `delivery_estimate {item, address}` is a stand-in shipping estimate, built like `find_places`: `address` accepts `"pii"`, `item` accepts nothing, so a sealed address (e.g. Mom's home address) can be granted to `delivery_estimate.address` and nowhere else. It returns canned text with no digits ("Stand-in estimate (fixture delivery_estimate, no external call): ... express shipping, arriving Christmas Eve if ordered today."), never echoes the address, and makes no network call. Both params are data in the permissions table. A message scan now proposes both pii params (`find_places.near`, `delivery_estimate.address`) for an address it seals.
 - **Check:** `npx vitest run tests/contract/tools.test.ts`
 
 ### vault@2: layer → 1Password

@@ -11,11 +11,11 @@ const ASK = `Here's my address: ${ADDRESS}. Find coffee near me.`;
 const sentToModel = (h: ReturnType<typeof harness>) => JSON.stringify(h.modelRequests);
 
 describe("a new prompt with an address (POST /api/scan → POST /api/run)", () => {
-  it("the scan seals it and proposes find_places.near only", async () => {
+  it("the scan seals it and proposes the pii params only (find_places.near, delivery_estimate.address)", async () => {
     const h = harness();
     const scan = ScanResponse.parse((await h.call("POST", "/api/scan", { prompt: ASK })).json);
     expect(scan.findings.map((f) => [f.kind, f.label, f.source, ASK.slice(f.start, f.end)])).toEqual([["pii", "Owner's home address", "grok", ADDRESS]]);
-    expect(scan.proposed).toEqual([{ ref: "[[secret:pii_1]]", kind: "pii", label: "Owner's home address", allow: ["find_places.near"] }]);
+    expect(scan.proposed).toEqual([{ ref: "[[secret:pii_1]]", kind: "pii", label: "Owner's home address", allow: ["find_places.near", "delivery_estimate.address"] }]);
     expect([...h.vault.items.values()].filter((i) => i.value === ADDRESS)).toHaveLength(1);
   });
 
@@ -68,8 +68,8 @@ describe("POST /api/agent to the protected agent (api@8)", () => {
     expect(r.status).toBe(409);
     const body = AgentConfirm.parse(r.json);
     expect(body.question).toContain("your home address");
-    expect(body.question).toContain("let find_places.near use it");
-    expect(body.confirm.proposed.map((p) => [p.kind, p.allow])).toEqual([["pii", ["find_places.near"]]]);
+    expect(body.question).toContain("let find_places.near and delivery_estimate.address use it");
+    expect(body.confirm.proposed.map((p) => [p.kind, p.allow])).toEqual([["pii", ["find_places.near", "delivery_estimate.address"]]]);
     expect(JSON.stringify(r.json)).not.toContain(ADDRESS);
     expect(h.modelRequests).toHaveLength(0);
 
