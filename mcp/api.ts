@@ -2,8 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { RULE_CHECKS } from "../layer/patterns";
 import { SealedSet } from "../layer/sealed";
-import { AuditReport, Rule, ScanResponse, SweepReport, type MemoryItem } from "../shared/schema";
-import { maskCandidates, memorySweepSummary, result } from "./output";
+import { AgentConfirm, AuditReport, PendingItem, Rule, Run, ScanResponse, SweepReport, type MemoryItem } from "../shared/schema";
+import { askSummary, decisionSummary, maskCandidates, memorySweepSummary, result } from "./output";
 
 const unavailable = "rule list unavailable on this server";
 const failure = (text: string) => ({ ...result(text, { note: text }), isError: true });
@@ -144,5 +144,34 @@ export function apiBackend() {
     }
   }
 
-  return { runRules, runSweep, runSweepMemory, runAudit, runExport: () => failure("nutcracker_sweep_export requires NC_MCP_BACKEND=local.") };
+  // api@9: the owner's decision on one pending personal-info item, applied by the server.
+  async function runDecide({ id, action }: { id: string; action: "keep" | "seal" | "forget" | "allow" | "deny" }) {
+    try {
+      // api@9: grant ids take allow | deny (POST /api/grants/:id); pending personal-info ids keep | seal | forget.
+      if (id.startsWith("grant_")) {
+        if (action !== "allow" && action !== "deny") return failure("A grant takes allow or deny.");
+        const out = z.object({ id: z.string(), status: z.enum(["allowed", "denied"]), run: Run.optional() })
+          .parse(await request("grants/" + encodeURIComponent(id), { action, decidedBy: "grok-bot" }));
+        return out.run ? askSummary(out.run) : result(`Grant ${id} denied; nothing ran.`, { id, status: out.status });
+      }
+      if (action === "allow" || action === "deny") return failure("A pending item takes keep, seal or forget.");
+      return decisionSummary(PendingItem.parse(await request("pending/" + encodeURIComponent(id), { action, decidedBy: "grok-bot" })));
+    } catch {
+      return failure("Unknown or already decided pending item, or that memory changed since the sweep.");
+    }
+  }
+
+  // api@9: POST /api/agent to the protected agent. A 409 with a question (a secret in the message) is relayed as is.
+  async function runAsk({ message }: { target: "protected"; message: string }) {
+    const response = await fetch(new URL("/api/agent", base), { redirect: "error", signal: AbortSignal.timeout(180_000), method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: "protected", message }) });
+    const body = await response.json().catch(() => undefined) as unknown;
+    if (response.ok) return askSummary(Run.parse(body));
+    const confirm = AgentConfirm.safeParse(body);
+    if (confirm.success) return failure(confirm.data.question);
+    const error = z.object({ error: z.string() }).safeParse(body);
+    return failure(error.success && response.status < 500 ? maskCandidates(error.data.error) : "Nutcracker API request failed");
+  }
+
+  return { runRules, runSweep, runSweepMemory, runAudit, runDecide, runAsk, runExport: () => failure("nutcracker_sweep_export requires NC_MCP_BACKEND=local.") };
 }

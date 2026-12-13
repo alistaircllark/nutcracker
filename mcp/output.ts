@@ -1,6 +1,27 @@
-import { REF_PATTERN, type SweepReport } from "../shared/schema";
+import { REF_PATTERN, type Run, type SweepReport } from "../shared/schema";
 import { maskedTokenSet } from "../sweeper/mask";
 import { tokenize } from "../sweeper/tokens";
+
+// nutcracker_decide: the owner's decision as it was applied (api@9). Labels and the ref only.
+export function decisionSummary(p: { id: string; kind: string; label: string; about: string; status: string; ref?: string }) {
+  const done = p.status === "kept" ? "kept in memory as it was" : p.status === "sealed" ? `sealed in 1Password; memory now holds ${p.ref}`
+    : p.status === "forgotten" ? "removed from the agent's memory" : p.status;
+  const label = maskCandidates(p.label);
+  return result(`${label}: ${done}.`, { id: p.id, kind: p.kind, label, about: maskCandidates(p.about), status: p.status, ...(p.ref && { ref: p.ref }) });
+}
+
+// nutcracker_ask_agent: one message to the protected agent (api@9 POST /api/agent). The reply as the layer let it
+// out (sealed values are refs), each tool call's outcome with its args masked, and any grant the run asked for.
+export function askSummary(run: Run) {
+  const toolCalls = run.toolCalls.map(c => ({ tool: c.tool, outcome: c.outcome,
+    args: Object.fromEntries(Object.entries(c.args).map(([k, v]) => [k, maskCandidates(String(v))])) }));
+  const grantsNeeded = (run.grantsNeeded ?? []).map(g => ({ id: g.id, ref: g.ref, kind: g.kind, label: maskCandidates(g.label), grant: g.grant, question: maskCandidates(g.question) }));
+  const reply = maskCandidates(run.reply);
+  const text = grantsNeeded.length
+    ? `${grantsNeeded.map(g => g.question).join(". ")}. Nothing ran yet. Ask the owner, then call nutcracker_decide {id, action: "allow" | "deny"} (id: ${grantsNeeded.map(g => g.id).join(", ")}).`
+    : `The agent replied: ${reply}`;
+  return result(text, { runId: run.runId, reply, toolCalls, grantsNeeded, providers: run.providers });
+}
 
 export function result(text: string, structuredContent: Record<string, unknown>) {
   return { content: [{ type: "text", text }], structuredContent };
@@ -43,11 +64,17 @@ export function memorySweepSummary(report: SweepReport, reasonOf: (id: string) =
   // sweep@3: risky permissions, found by code (layer/permissions.ts). Refs, labels and grants only.
   const permissions = (report.permissions ?? []).map(p => ({ ...p, reason: maskCandidates(p.reason), fix: maskCandidates(p.fix) }));
   const high = permissions.filter(p => p.severity === "high").length;
+  // types@12: personal info waiting for the owner. Id, kind, label and whose it is; never the value.
+  const pending = (report.pending ?? []).filter(p => p.status === "pending").map(p => ({
+    id: p.id, kind: p.kind, label: maskCandidates(p.label), about: maskCandidates(p.about), caughtBy: p.by,
+  }));
   return result(`Swept the ${report.target} agent's memory: sealed ${secrets.length} secrets (${byRule} by rules, ${bySweeper} by the sweeper), ${leftAfter} left in plaintext.` +
     ` Found ${permissions.length} risky permission(s) (${high} high).` +
+    (pending.length ? ` Found ${pending.length} personal-info item(s), left in memory until the owner decides: ${pending.map(p => p.label).join("; ")}.` +
+      ` Ask the owner, then call nutcracker_decide {id, action: "keep" | "seal" | "forget"} for each.` : "") +
     (proposedRules.length ? ` The sweeper proposed ${proposedRules.length} rule(s); ${waiting} passed vetting and await human approval (nutcracker_rules approve <id>).` : ""), {
     sweepId: report.sweepId, target: report.target, providers: report.providers, secrets,
     counts: { total: secrets.length, byRule, bySweeper, leftAfter, failedFlags, riskyPermissions: permissions.length, highRiskPermissions: high },
-    proposedRules, permissions,
+    proposedRules, permissions, pending,
   });
 }

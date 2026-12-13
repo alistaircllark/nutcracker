@@ -1,13 +1,13 @@
 // api@6 and audit@1 routes. Every response is Cache-Control: no-store. Request bodies are never logged.
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { AgentRequest, type AuditList, AuditRequest, DemoRequest, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
+import { AgentRequest, type AuditList, AuditRequest, DemoRequest, GrantAction, PendingAction, RuleAction, RunRequest, ScanRequest, SweepRequest, type SweepList } from "shared/schema";
 import type { z } from "zod";
 import { type Layer, LayerError } from "../layer/pipeline";
 import type { Audits } from "./audits";
 import type { Sweeps } from "./sweeps";
 import type { Agents } from "../targets/agents";
-import { sendToAgent } from "../targets/builtin";
+import { askAgent, ConfirmNeeded, decideGrant } from "../targets/builtin";
 import { type RulesEngine, RuleError } from "../layer/rules";
 import { log } from "./log";
 
@@ -53,6 +53,7 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   app.use("/api/*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: `body too large (max ${MAX_BODY_BYTES / 1024} KB)` }, 413) }));
 
   app.onError((err, c) => {
+    if (err instanceof ConfirmNeeded) return c.json(err.body, 409); // api@9: labels, refs and grants only
     if (err instanceof LayerError || err instanceof RuleError) return c.json({ error: err.message }, err.status);
     log("error", { name: err.name });
     return c.json({ error: "internal error" }, 500);
@@ -75,9 +76,9 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   app.post("/api/run", async (c) => c.json(await layer.run(await body(c.req.raw, RunRequest))));
   // api@6: a new message to a built-in agent's current state (its last sweep's sealed session, or naive raw memory).
   app.post("/api/agent", async (c) => {
-    const { target, message } = await body(c.req.raw, AgentRequest);
+    const req = await body(c.req.raw, AgentRequest);
     if (!parts.agents) throw new LayerError(503, "the built-in agents are not wired");
-    return c.json(await sendToAgent(layer, parts.agents.get(target), message));
+    return c.json(await askAgent(layer, parts.agents.get(req.target), req));
   });
   app.get("/api/runs/:id", (c) => {
     const run = layer.getRun(c.req.param("id"));
@@ -103,6 +104,18 @@ export function createApp(layer: Layer, audits: Audits, parts: AppParts = {}) {
   app.get("/api/sweep/:id", (c) => {
     const report = parts.sweeps?.get(c.req.param("id"));
     return report ? c.json(report) : c.json({ error: "unknown sweep" }, 404);
+  });
+  // api@9: the owner's decision on one pending personal-info item (keep | seal | forget). Labels only come back.
+  app.post("/api/pending/:id", async (c) => {
+    const req = await body(c.req.raw, PendingAction);
+    if (!parts.sweeps) throw new LayerError(503, "sweeps are not wired");
+    return c.json(await parts.sweeps.decide(c.req.param("id"), req));
+  });
+  // api@9: the human's OK (or no) on a grant a run asked for (Run.grantsNeeded). allow re-runs the message.
+  app.post("/api/grants/:id", async (c) => {
+    const { action } = await body(c.req.raw, GrantAction);
+    if (!parts.agents) throw new LayerError(503, "the built-in agents are not wired");
+    return c.json(await decideGrant(layer, parts.agents, c.req.param("id"), action));
   });
   // rules@3: every rule (built-ins, then learned ones from the shared store); a rejected one carries its reason.
   // The engine keeps no values: a rejected proposal's pattern and example are withheld, an accepted one's example

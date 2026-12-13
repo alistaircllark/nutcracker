@@ -1,5 +1,6 @@
 // vault@1 live adapter, offline: a fake SDK client stands in for 1Password. Proves idempotent seal, the write
 // budget, labelled titles (never the value) and tags, purge (tracked and by tag), fail-closed resolve, and value-free errors.
+// Writes are serialized for every seal path, including api@9's personal-info seals.
 import { describe, expect, it } from "vitest";
 import { createOnePasswordVault, type OpClient, purgeAllTagged, runTag, TAG, WriteBudgetError } from "../layer/vault/onepassword";
 import { VaultError } from "../layer/vault/types";

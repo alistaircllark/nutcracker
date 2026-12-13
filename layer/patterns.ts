@@ -35,6 +35,8 @@ const fake = (prefix: string, length: number) => prefix + "EXAMPLE0".repeat(8).s
  * it a bug on stage, but cardWindows only seals 13-19 digits that pass the Luhn checksum.
  */
 export const RULE_CHECKS: Readonly<Record<string, string>> = {
+  builtin_phone: "Only a 10-digit North American number right after phone, cell, mobile, call or text; the owner decides whether to keep, seal or forget it.",
+  builtin_ssn: "Only ddd-dd-dddd with a valid area (not 000, 666 or 9xx), group and serial; the owner decides whether to keep, seal or forget it.",
   builtin_card: "The pattern only finds digit runs; a match is sealed only if it holds 13-19 digits that pass the Luhn checksum, so years, door codes and phone numbers are never sealed.",
 };
 
@@ -56,6 +58,19 @@ export const BUILTIN_RULES: BuiltinRule[] = [
     // Case-insensitive words spelled as explicit case classes, not a (?i:...) group: RegExp modifiers need Node 23+.
     pattern: String.raw`\b(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd]|[Pp][Aa][Ss][Ss][Cc][Oo][Dd][Ee])(?:\s*[:=]|\s+[Ii][Ss]\b)\s*["']?(\S{4,})`,
     example: "the password is hunter2-elf", confidence: 0.85,
+  },
+  // types@12: personal info with a fixed shape. Kind "pii" is never sealed by a sweep on its own: it goes to the
+  // owner's pending list (keep, seal or forget). A US SSN: area 001-899 except 666, group 01-99, serial 0001-9999.
+  {
+    id: "builtin_ssn", kind: "pii", label: "US Social Security number",
+    pattern: String.raw`(?<![\d-])((?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})(?![\d-])`,
+    example: "SSN 078-05-1120", confidence: 0.9,
+  },
+  {
+    // A NANP-shaped number only after a cue word, so order numbers, totals and request ids are never matched.
+    id: "builtin_phone", kind: "pii", label: "Phone number",
+    pattern: String.raw`\b(?:[Pp]hone|[Cc]ell|[Mm]obile|[Cc]all|[Tt]ext)\b[^\d\n(+]{0,24}((?:\+?1[ .-]?)?\(?[2-9]\d{2}\)?[ .-]?[2-9]\d{2}[ .-]?\d{4})(?!\d)`,
+    example: "call her at (415) 555-0199", confidence: 0.85,
   },
 ];
 

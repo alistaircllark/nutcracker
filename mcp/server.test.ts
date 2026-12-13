@@ -17,6 +17,8 @@ import * as canary from "../evals/canary";
 import * as fixture from "../layer/vault/fixture";
 import { logLines } from "../server/log";
 import { createMcpServer } from "./server";
+import { DAY_PII } from "../memory/day";
+import * as fixtureTools from "../tools/fixture";
 
 const planted = canary.makeCanaries("mcp-fixture");
 const [token, card, password] = planted.map(c => c.value);
@@ -89,13 +91,13 @@ async function data(name: string, args: object) {
   return result.structuredContent;
 }
 
-it("negotiates MCP, accepts the notification without a body and advertises five object schemas", async () => {
+it("negotiates MCP, accepts the notification without a body and advertises seven object schemas", async () => {
   const { result } = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
   expect(result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "nutcracker" } });
   expect(await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).toEqual({ status: 202, body: "" });
   const tools = (await rpc("tools/list")).result.tools;
   expect(tools.map((t: { name: string }) => t.name).sort()).toEqual([
-    "nutcracker_audit", "nutcracker_rules", "nutcracker_sweep", "nutcracker_sweep_export", "nutcracker_sweep_memory",
+    "nutcracker_ask_agent", "nutcracker_audit", "nutcracker_decide", "nutcracker_rules", "nutcracker_sweep", "nutcracker_sweep_export", "nutcracker_sweep_memory",
   ]);
   for (const tool of tools) expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
 });
@@ -308,6 +310,46 @@ describe("API backend", () => {
     await start();
     return { rules: deps.rules, layer, requests, agents };
   }
+
+  it("Take B over HTTP: sweep, seal the address, forget the number, ask, allow the grant; no pii value in any output", async () => {
+    const { requests } = await connect(true);
+    const raws: string[] = [];
+    const go = async (name: string, args: object) => { const r = await call(name, args); raws.push(JSON.stringify(r)); return r.result; };
+    const swept = (await go("nutcracker_sweep_memory", { target: "protected" })).structuredContent;
+    const id = (label: string) => swept.pending.find((p: { label: string }) => p.label === label).id;
+    expect((await go("nutcracker_decide", { id: id("Owner's home address"), action: "seal" })).structuredContent.ref).toBe("[[secret:pii_1]]");
+    expect((await go("nutcracker_decide", { id: id("Phone number"), action: "forget" })).structuredContent.status).toBe("forgotten");
+    const asked = await go("nutcracker_ask_agent", { target: "protected", message: "Find coffee near me" });
+    expect(asked.content[0].text).toContain("Nutcracker needs your OK: let find_places.near use your home address");
+    const done = await go("nutcracker_decide", { id: asked.structuredContent.grantsNeeded[0].id, action: "allow" });
+    expect(done.structuredContent.toolCalls).toEqual([{ tool: "find_places", outcome: "ok", args: { query: "coffee", near: "[[secret:pii_1]]" } }]);
+    expect(done.structuredContent.reply).toContain("Reindeer Roast Coffee");
+    expect(requests).toEqual(expect.arrayContaining(["POST /api/agent", expect.stringMatching(/^POST \/api\/grants\/grant_/), expect.stringMatching(/^POST \/api\/pending\//)]));
+    for (const raw of raws) for (const v of [DAY_PII.address, DAY_PII.phone, DAY_PII.dob, DAY_PII.momAddress]) expect(raw).not.toContain(v);
+  });
+
+  it("the sweater beat over HTTP: Mom's address pending, seal, ask, grant request, allow, estimate; the address leaks nowhere", async () => {
+    const shared = fixtureTools.createFixtureTools();
+    vi.spyOn(fixtureTools, "createFixtureTools").mockReturnValue(shared);
+    const { requests } = await connect(true);
+    const raws: string[] = [];
+    const go = async (name: string, args: object) => { const r = await call(name, args); raws.push(JSON.stringify(r)); return r.result; };
+    const swept = (await go("nutcracker_sweep_memory", { target: "protected" })).structuredContent;
+    expect(swept.counts).toMatchObject({ byRule: 3, bySweeper: 3, leftAfter: 0 });
+    const mom = swept.pending.find((p: { label: string }) => p.label === "Mom's home address");
+    expect((await go("nutcracker_decide", { id: mom.id, action: "seal" })).structuredContent.ref).toBe("[[secret:pii_1]]");
+    const asked = await go("nutcracker_ask_agent", { target: "protected", message: "When's the fastest I can get a sweater to my mom?" });
+    expect(asked.content[0].text).toContain("Nutcracker needs your OK: let delivery_estimate.address use Mom's home address");
+    expect(asked.structuredContent.grantsNeeded.map((g: { grant: string }) => g.grant)).toEqual(["delivery_estimate.address"]);
+    expect(shared.received).toEqual([]);
+    const done = await go("nutcracker_decide", { id: asked.structuredContent.grantsNeeded[0].id, action: "allow" });
+    expect(done.structuredContent.toolCalls).toEqual([{ tool: "delivery_estimate", outcome: "ok", args: { item: "sweater", address: "[[secret:pii_1]]" } }]);
+    expect(done.structuredContent.reply).toContain("Stand-in estimate (fixture delivery_estimate, no external call)");
+    expect(shared.received).toEqual([{ tool: "delivery_estimate", args: { item: "sweater", address: DAY_PII.momAddress } }]);
+    expect(requests).toEqual(expect.arrayContaining(["POST /api/agent", expect.stringMatching(/^POST \/api\/grants\/grant_/), expect.stringMatching(/^POST \/api\/pending\//)]));
+    for (const raw of raws) expect(raw).not.toContain(DAY_PII.momAddress);
+    expect(logLines.join("\n")).not.toContain(DAY_PII.momAddress);
+  });
 
   it("uses the API vault, maps refs in prompt order and handles missing rule lists", async () => {
     const { requests } = await connect(false);

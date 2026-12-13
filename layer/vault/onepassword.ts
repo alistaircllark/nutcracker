@@ -152,6 +152,7 @@ export function createOnePasswordVault(opts: OnePasswordVaultOpts = {}): Vault &
 
   // One 1Password write at a time: the scan seals concurrently (d055511), and parallel item creates in one vault
   // failed live (scan.seal_failed after the first seal). Reads stay parallel.
+  // api@9: the owner's personal-info seals (POST /api/pending/:id, nutcracker_decide seal) queue here too.
   let writeChain: Promise<unknown> = Promise.resolve();
   const oneWriteAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = writeChain.then(fn, fn);

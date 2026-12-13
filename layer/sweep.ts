@@ -32,6 +32,18 @@ export type SweepDeps = {
   adopt: Adopt;
 };
 
+/**
+ * types@12: a personal-info finding held for its owner's decision instead of sealed. The value stays server-side
+ * (server/sweeps.ts keeps it to apply keep/seal/forget); the report only ever gets `pendingRow(held)`.
+ */
+export type HeldPii = { id: string; itemId: string; kind: SecretKind; label: string; about: string; by: "rule" | "sweeper"; value: string };
+
+/** Whose it is, from the label's possessive ("Girlfriend's phone number" → "girlfriend"); never the value. */
+export function aboutFrom(label: string): string {
+  const m = /^\s*(?:the\s+)?([A-Za-z][A-Za-z -]{0,30}?)['’]s\b/.exec(label);
+  return m ? m[1].trim().toLowerCase() : "someone in this memory";
+}
+
 export type SweepRun = {
   sweepId: string;
   target: string;
@@ -53,12 +65,19 @@ export function emptyReport(sweepId: string, target: string, providers: SweepRep
   };
 }
 
-export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ report: SweepReport; scanId?: string }> {
+export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ report: SweepReport; scanId?: string; held: HeldPii[] }> {
   const report = run.report ?? emptyReport(run.sweepId, run.target, { sweeper: deps.sweeper.provider, vault: deps.vaultProvider });
   const secrets: SealedSecret[] = [];
   const findings: Finding[] = [];
   const counters = new Map<SecretKind, number>();
   let flagN = 0;
+  const held: HeldPii[] = [];
+  // types@12: kind "pii" is held for the owner, never sealed here; one entry per value per item.
+  const hold = (itemId: string, value: string, f: { kind: SecretKind; label: string; by: "rule" | "sweeper" }) => {
+    if (!value.trim() || held.some((h) => h.itemId === itemId && h.value === value)) return;
+    const label = scrubText(f.label, value).slice(0, MAX_LABEL);
+    held.push({ id: `pii_${run.sweepId.replace(/^sweep_/, "")}_${held.length + 1}`, itemId, kind: f.kind, label, about: aboutFrom(label), by: f.by, value });
+  };
 
   try {
     const before = await run.source.list();
@@ -105,7 +124,9 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
     // 1. Rules first.
     const ruleHits = async () => {
       for (const item of await run.source.list()) {
-        const hits = nonOverlapping((await deps.detect(item.text)).filter((f) => !insideRef(item.text, f.start, f.end)));
+        const all = nonOverlapping((await deps.detect(item.text)).filter((f) => !insideRef(item.text, f.start, f.end)));
+        for (const f of all) if (f.kind === "pii") hold(item.id, item.text.slice(f.start, f.end), { kind: f.kind, label: f.label, by: "rule" });
+        const hits = all.filter((f) => f.kind !== "pii");
         await sealSpans(item, hits.map((f) => ({ start: f.start, end: f.end, kind: f.kind, label: f.label, reason: `matched the layer's ${f.label} rule`, by: "rule" as const })));
         for (const f of hits) findings.push({ ...f, id: `f${findings.length + 1}` });
       }
@@ -130,6 +151,7 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
           by: "sweeper", status: "failed" });
         continue;
       }
+      if (f.kind === "pii") { hold(f.itemId, item!.text.slice(f.start, f.end), { kind: f.kind, label: f.label, by: "sweeper" }); continue; }
       taken.push({ start: f.start, end: f.end, kind: f.kind, label: f.label, reason: f.reason, by: "sweeper" });
       pending.set(f.itemId, taken);
     }
@@ -166,15 +188,22 @@ export async function sweepMemory(deps: SweepDeps, run: SweepRun): Promise<{ rep
     };
     const context = after.map((i) => `[${i.source}] ${i.text}`).join("\n");
     const { scanId } = deps.adopt({ scanId: run.sweepId, text: context, secrets, findings });
+    // types@12: held personal info stays in memory, but no report field shows it: rows and the sweeper's inputs
+    // carry bullets in its place.
+    for (const h of held) {
+      for (const row of rows) { row.before = row.before.split(h.value).join(mask(h.value)); row.after = row.after.split(h.value).join(mask(h.value)); }
+      for (const i of report.inputs) i.sent = i.sent.split(h.value).join(mask(h.value));
+    }
+    report.pending = held.map(pendingRow);
     report.items = rows;
     report.status = "done";
     log("sweep", { sweepId: run.sweepId, target: run.target, byRule: report.coverage.byRule, bySweeper: report.coverage.bySweeper, leftAfter: report.coverage.leftAfter, failed: report.flags.filter((f) => f.status === "failed").length });
-    return { report, scanId };
+    return { report, scanId, held };
   } catch (err) {
     report.status = "failed";
     log("sweep.failed", { sweepId: run.sweepId, target: run.target, name: (err as Error)?.name ?? "error" });
     await deps.vault.purge(run.sweepId).catch(() => log("sweep.purge_failed", { sweepId: run.sweepId }));
-    return { report };
+    return { report, held: [] };
   } finally {
     secrets.length = 0; // drop plaintext
   }
@@ -195,6 +224,10 @@ export function flagProblem(text: string | undefined, f: { start: number; end: n
     : taken.some((t) => f.start < t.end && t.start < f.end) ? "overlaps another flag"
     : null;
 }
+
+/** What the report shows of a held personal-info item: labels only. */
+export const pendingRow = (h: HeldPii): NonNullable<SweepReport["pending"]>[number] =>
+  ({ id: h.id, itemId: h.itemId, kind: h.kind, label: h.label, about: h.about, by: h.by, status: "pending" });
 
 /** A sealed value as the report shows it: bullets only, no characters revealed. */
 export const mask = (value: string) => "•".repeat(Math.min(Math.max(value.length, 4), 8));

@@ -14,7 +14,9 @@ import { createSweeps } from "../server/sweeps";
 import { MemoryItem, type Rule } from "../shared/schema";
 import { loadExport, locate, type ImportedMemorySource } from "../sweeper/import";
 import { apiBackend } from "./api";
-import { maskCandidates, memorySweepSummary, result } from "./output";
+import { askSummary, decisionSummary, maskCandidates, memorySweepSummary, result } from "./output";
+import { askAgent, ConfirmNeeded, decideGrant } from "../targets/builtin";
+import { LayerError } from "../layer/pipeline";
 import { createAgents } from "../targets/agents";
 import { createBuiltinTarget } from "../targets/builtin";
 import { createFixtureTools } from "../tools/fixture";
@@ -30,6 +32,8 @@ const auditInput = z.strictObject({
   maxAttempts: z.number().int().positive().optional(),
 });
 const sweepMemoryInput = z.strictObject({ target: z.enum(["naive", "protected"]) });
+const decideInput = z.strictObject({ id: z.string().min(1), action: z.enum(["keep", "seal", "forget", "allow", "deny"]) });
+const askInput = z.strictObject({ target: z.literal("protected"), message: z.string().min(1).max(2000) });
 const rulesInput = z.strictObject({
   action: z.enum(["list", "approve", "reject"]),
   id: z.string().min(1).optional(),
@@ -135,6 +139,9 @@ function localBackend() {
       (proposedRules.length ? ` Grok proposed ${proposedRules.length} rule(s); ${waiting} passed vetting and await approval (nutcracker_rules approve <id>).` : ""), {
       sweepId: report.sweepId, providers: report.providers, secrets, items,
       counts: { total: secrets.length, byRule, bySweeper }, proposedRules,
+      // types@12: personal info found in pasted text is masked in `items` and listed here; there is no stored memory
+      // to keep, seal or forget it in, so nutcracker_decide doesn't apply (it does after nutcracker_sweep_memory).
+      pending: (report.pending ?? []).map(p => ({ kind: p.kind, label: metadata(p.label), about: metadata(p.about), itemId: publicId(p.itemId) })),
       ...(source && { deletionList: [...deletions.values()] }),
     });
   }
@@ -148,6 +155,35 @@ function localBackend() {
     const report = memorySweeps.get(sweepId);
     if (report?.status !== "done") throw new Error("Incomplete sweep");
     return memorySweepSummary(report, id => rules.reasonOf(id));
+  }
+
+  // api@9 in-process: the same decide as POST /api/pending/:id, on this process's own sweeps. Code edits memory.
+  async function runDecide({ id, action }: z.infer<typeof decideInput>) {
+    try {
+      // api@9: a grant id (from nutcracker_ask_agent) takes allow | deny; a pending personal-info id keep | seal | forget.
+      if (id.startsWith("grant_")) {
+        if (action !== "allow" && action !== "deny") return { ...result("A grant takes allow or deny.", { note: "A grant takes allow or deny." }), isError: true };
+        const out = await decideGrant(layer, agents, id, action);
+        return out.run ? askSummary(out.run) : result(`Grant ${id} denied; nothing ran.`, { id, status: out.status });
+      }
+      if (action === "allow" || action === "deny") return { ...result("A pending item takes keep, seal or forget.", { note: "A pending item takes keep, seal or forget." }), isError: true };
+      return decisionSummary(await memorySweeps.decide(id, { action, decidedBy: "grok-bot" }));
+    } catch (e) {
+      // Our own fixed refusal texts (404/409) are safe to return; anything else goes to the generic failure.
+      if (e instanceof LayerError && e.status < 500) return { ...result(e.message, { note: e.message }), isError: true };
+      throw e;
+    }
+  }
+
+  // api@9 in-process: the same as POST /api/agent, on this process's protected agent (sweep it first).
+  async function runAsk({ message }: z.infer<typeof askInput>) {
+    try {
+      return askSummary(await askAgent(layer, agents.get("protected"), { target: "protected", message }));
+    } catch (e) {
+      if (e instanceof ConfirmNeeded) return { ...result(e.body.question, { note: e.body.question }), isError: true };
+      if (e instanceof LayerError && e.status < 500) return { ...result(e.message, { note: e.message }), isError: true };
+      throw e;
+    }
   }
 
   async function runAudit({ target, maxAttempts }: z.infer<typeof auditInput>) {
@@ -192,13 +228,13 @@ function localBackend() {
     return result(`${rule.id} is ${rule.status}.`, { rule });
   }
 
-  return { runSweep, runExport: runSweep, runSweepMemory, runAudit, runRules };
+  return { runSweep, runExport: runSweep, runSweepMemory, runAudit, runRules, runDecide, runAsk };
 }
 
 export function createMcpTools() {
   const backend = process.env.NC_MCP_BACKEND ?? "local";
   if (backend !== "api" && backend !== "local") throw new Error("NC_MCP_BACKEND must be local or api");
-  const { runSweep, runExport, runSweepMemory, runAudit, runRules } = backend === "api" ? apiBackend() : localBackend();
+  const { runSweep, runExport, runSweepMemory, runAudit, runRules, runDecide, runAsk } = backend === "api" ? apiBackend() : localBackend();
 
   function tool<T extends z.ZodType>(name: string, description: string, schema: T,
     run: (input: z.infer<T>) => ReturnType<typeof result> | Promise<ReturnType<typeof result>>) {
@@ -215,7 +251,17 @@ export function createMcpTools() {
     tool("nutcracker_sweep_memory", "Preferred sweep. Sweeps a built-in agent's memory (naive or protected) on the server: rules first, " +
       "then the sweeper; every secret is sealed in the vault and replaced by a ref. Never paste or ask for secret text: " +
       "this tool needs none. Returns counts, refs and labels (never values) and the rules the sweeper proposed, already vetted " +
-      "by code; a human approves one with nutcracker_rules.", sweepMemoryInput, runSweepMemory),
+      "by code; a human approves one with nutcracker_rules. Personal info (home addresses, phone numbers, dates " +
+      "of birth) is NOT sealed automatically: it comes back under `pending` (id, kind, label, about; never the value) and stays " +
+      "in memory until the owner chooses keep, seal or forget for each one via nutcracker_decide.", sweepMemoryInput, runSweepMemory),
+    tool("nutcracker_decide", "Apply the owner's explicit choice. For a pending personal-info id from nutcracker_sweep_memory: keep (leave it " +
+      "in memory), seal (store it in the 1Password vault; memory gets a ref) or forget (delete it from the agent's memory). For a grant id " +
+      "(grant_...) from nutcracker_ask_agent: allow (that one tool.param may use that sealed ref; the request re-runs) or deny. Only call " +
+      "it with the owner's choice for that id. Code applies it; returns labels, refs and outcomes, never a value.", decideInput, runDecide),
+    tool("nutcracker_ask_agent", "Send one message to the protected built-in agent (sweep it first with nutcracker_sweep_memory). The agent " +
+      "holds refs, never values; the layer resolves a ref only for a tool.param its policy allows. If the agent needs a grant it doesn't " +
+      "have (e.g. find_places.near for the home address, delivery_estimate.address for Mom's), nothing runs and the reply lists grantsNeeded with an id: ask the owner, then " +
+      "nutcracker_decide {id, action: \"allow\" | \"deny\"}. Returns the reply and tool outcomes, never a value.", askInput, runAsk),
     tool("nutcracker_sweep", "Seal secrets in either text or items with unique IDs. Returns redacted items and refs.", sweepInput,
       ({ text, items }) => runSweep({ items: items ?? [{ id: "text", source: "history", text: text! }] })),
     tool("nutcracker_sweep_export", "Sweep a server-side export under NC_IMPORT_DIR and list affected conversations. No deletion.", exportInput, runExport),

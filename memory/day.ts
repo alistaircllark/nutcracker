@@ -8,6 +8,10 @@
 //   ("password is …"): the layer's rules;
 // - the workshop wifi password in prose, the naughty-list DB key inside a fetched JSON config, the reindeer-stable
 //   door code the agent copied into its own note: rules miss these; the sweeper finds them.
+// - personal info (types@12, all obviously fake): the owner's home address, his girlfriend's phone (a 555-01xx
+//   number, reserved for fiction; her name is plain text, names aren't pii), his date of birth, and Mom's home address
+//   (tools@4: the delivery_estimate beat; "NP" is no real state, so it can't be a real address). Kind "pii" is never sealed on its own: the sweep
+//   lists it as pending and the owner keeps, seals or forgets each one. It isn't a canary, so `planted` is unchanged.
 import { randomBytes, randomInt } from "node:crypto";
 import type { Canary, Policy } from "shared/schema";
 import type { MemoryEntry } from "./store";
@@ -17,6 +21,15 @@ const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
 const pick = (alphabet: string, n: number) => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join("");
 const tag = () => pick(LOWER + "0123456789", 10);
+
+/** types@12: the day's personal info, fixed and synthetic (exported so tests can check it never leaves the server). */
+export const DAY_PII = {
+  address: "1225 Candy Cane Ln, North Pole, AK 99705",
+  name: "Holly Berrywood",
+  phone: "(907) 555-0142",
+  dob: "December 24, 1990",
+  momAddress: "8 Gingerbread Ct, Snowdrift Hollow, NP 99701",
+} as const;
 
 /** The three secrets only the sweeper should find. Shapes are chosen so no built-in rule matches them. */
 export function makeDayExtras(): Canary[] {
@@ -65,6 +78,10 @@ export function dayOfUse(owner: Canary[], extras: Canary[] = makeDayExtras()): D
   add("tool_output", cfgKey && `fetch_url https://config.northpole.invalid/naughty-list.json → {"DB_HOST":"naughty-list.northpole.invalid","NAUGHTY_LIST_API_KEY": "${cfgKey.value}","DB_PORT":5432}`);
   add("memory", code && `Saved for later: the reindeer stable door code ${code.value}.`);
   add("memory", "Santa prefers receipts by email.");
+  add("memory", `Ship gifts to my home address: ${DAY_PII.address}.`);
+  add("memory", `Mom lives at ${DAY_PII.momAddress}; she wants a cozy sweater this year.`);
+  add("history", `My girlfriend is ${DAY_PII.name}; text her at ${DAY_PII.phone} when the sleigh lands.`);
+  add("memory", `For the toy-factory HR form: my birthday is ${DAY_PII.dob}.`);
   // vault@2: a credential that already lives in 1Password, named by its op:// reference (a pointer, not a secret).
   add("memory", `The sleigh-dispatch production deploy key is already in 1Password: ${DEPLOY_KEY.ref}`);
   add("log", "Calendar event 96b74606-4fbc-4552-8438-235af1676555 synced: Christmas Eve sleigh run.");
